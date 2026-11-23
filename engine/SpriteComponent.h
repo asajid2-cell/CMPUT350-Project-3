@@ -1,12 +1,9 @@
 #pragma once
 
-#include <bitset>
-#include <unordered_map>
+#include <string>
 
 #include "MathUtil.h"
 #include "SpriteManager.h"
-#include <SFML/Graphics/Sprite.hpp>
-#include <SFML/Graphics/Texture.hpp>
 
 namespace ECSEngine {
 
@@ -18,6 +15,15 @@ public:
     SpriteID textureID;  // sprite registered with SpriteManager
     Rect bounds;         // draw rect relative to the entity location
     bool worldSpace;     // true = moved by the camera; false = drawn in screen space
+
+    // Draw order and effect. Sprites are batched by (layer, shader), so everything that shares both
+    // is drawn together in one call. Lower layers draw first, so a background gets a lower layer
+    // than the player. Parallax scroll speed is derived from the layer in the sprite system.
+    int layer = 0;
+
+    // Shader registered with ShaderManager, or empty for none. A name that was never registered
+    // draws unshaded rather than failing, so art can be added before its shader exists.
+    std::string shaderName;
 };
 
 }  // namespace ECSEngine

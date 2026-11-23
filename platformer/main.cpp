@@ -47,6 +47,13 @@ static constexpr float kPlayerSize = 64.0f;
 // 768, so a centre of 512 frames rows 2..13 -- the playable half.
 static constexpr float kCameraY = 512.0f;
 
+// Draw layers, low to high. The sprite system uses these for both sorting and parallax, so the sky
+// is the slowest-moving layer and the HUD sits on top.
+static constexpr int kLayerSky = 0;
+static constexpr int kLayerWorld = 2;
+static constexpr int kLayerPlayer = 3;
+static constexpr int kLayerHud = 4;
+
 #define COMPONENTS                                                                             \
     ECSEngine::LocationComponent, ECSEngine::MovementComponent, ECSEngine::CollisionComponent, \
         ECSEngine::SpriteComponent, ECSEngine::SpawnComponent, ECSEngine::CameraComponent,     \
@@ -58,7 +65,7 @@ using Engine = ECSEngine::ECSEngine<COMPONENTS>;
 // collision box per sprite (the world). Every grid cell becomes an entity at its world position,
 // and the spawner symbol S gets a SpawnComponent instead of a collider.
 void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<COMPONENTS>& entityManager,
-             const std::string& path, const std::string& file) {
+             const std::string& path, const std::string& file, int layer) {
     std::fstream fs;
     fs.open(std::filesystem::path{path} / std::filesystem::path{file}, std::fstream::in);
     assert(!fs.fail());
@@ -147,7 +154,8 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
 
             // The sprite's draw box is relative to the entity location, so it starts at the cell's
             // top-left and is one tile wide and tall.
-            ECSEngine::SpriteComponent sprite{c[symbol].id, {ECSEngine::Point2D{0.0f, 0.0f}, scale, scale}, true};
+            ECSEngine::SpriteComponent sprite{c[symbol].id, {ECSEngine::Point2D{0.0f, 0.0f}, scale, scale},
+                                              true, layer, {}};
             ECSEngine::LocationComponent loc{cellLoc};
 
             const ECSEngine::EntityID id = entityManager.CreateEntity("tile");
@@ -230,8 +238,10 @@ int main(int argc, char* argv[]) {
     ECSEngine::SpriteManager& spriteManager = engine.GetSpriteManager();
 
     // Load maps
-    LoadMap(spriteManager, entityManager, gResourcePath, "sky.map");
-    LoadMap(spriteManager, entityManager, gResourcePath, "world.map");
+    // Layer order: sky behind the world, gameplay sprites in front of both. The parallax factor in
+    // SpriteSystem is derived from the layer, so the sky drifts slower than the level.
+    LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSky);
+    LoadMap(spriteManager, entityManager, gResourcePath, "world.map", kLayerWorld);
 
     // The scene has its own WindowManager (sharing the engine's window). The camera belongs to the
     // scene now, so the view centre and scale are set there, not on the engine.
@@ -256,7 +266,8 @@ int main(int argc, char* argv[]) {
         ECSEngine::LocationComponent playerLoc{{kPlayerStartX, kPlayerStartY}};
         ECSEngine::MovementComponent playerMove{{0.0f, 0.0f}};
         ECSEngine::SpriteComponent playerSpriteComp{
-            playerSprite, {ECSEngine::Point2D{0.0f, 0.0f}, kPlayerSize, kPlayerSize}, true};
+            playerSprite, {ECSEngine::Point2D{0.0f, 0.0f}, kPlayerSize, kPlayerSize}, true,
+            kLayerPlayer, {}};
 
         ECSEngine::CollisionComponent playerCollision{};
         playerCollision.collisionBox = {{0.0f, 0.0f}, kPlayerSize, kPlayerSize};
@@ -299,7 +310,7 @@ int main(int argc, char* argv[]) {
             ECSEngine::SpriteComponent digitSprite{
                 scoreComponent.digitTextureID[0],
                 {{hudLoc.loc.x + static_cast<float>(slot) * 30.0f, hudLoc.loc.y}, 32.0f, 32.0f},
-                false};
+                false, kLayerHud, {}};
             ECSEngine::LocationComponent digitLoc{{0.0f, 0.0f}};
             entityManager.AddComponent<ECSEngine::SpriteComponent>(digit, digitSprite);
             entityManager.AddComponent<ECSEngine::LocationComponent>(digit, digitLoc);

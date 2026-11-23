@@ -21,6 +21,10 @@ namespace ECSEngine {
 const float kStarSize = 32.0f;
 const float kStarSpeed = 6.0f;
 
+// Stars draw in front of the level tiles but behind the HUD. The library keeps the layer numbers
+// here rather than depending on the game's own constants.
+const int kStarLayer = 3;
+
 // One shared generator. Seeded from random_device so runs differ, which is fine here: nothing about
 // the game's correctness depends on the star directions.
 inline std::mt19937& StarRng() {
@@ -77,9 +81,10 @@ public:
 
             LocationComponent starLoc{spawn.at};
             MovementComponent starMove{spawn.velocity};
-            // The star's sprite reuses the spawner's texture and is drawn at the star's own box.
-            SpriteComponent starSprite{spawn.textureID,
-                                       {{0.0f, 0.0f}, kStarSize, kStarSize}, true};
+            // The star's sprite reuses the spawner's texture and is drawn at the star's own box. It
+            // sits in the gameplay layer, in front of the level tiles.
+            SpriteComponent starSprite{spawn.textureID, {{0.0f, 0.0f}, kStarSize, kStarSize}, true,
+                                       kStarLayer, {}};
             CollisionComponent starCollision{};
             starCollision.collisionBox = {{0.0f, 0.0f}, kStarSize, kStarSize};
 
