@@ -9,27 +9,32 @@
 
 namespace ECSEngine {
 
-// This is a top-left location of an entity all other stored locations are relative to this
-// location. This means that moving this single location will move anything else which is relative
-// to the location such as:
-// - sprite bounding boxes
-// - collision bounding boxes
+// The entity's base position in world space. Every other offset stored on the entity (sprite draw
+// rects, collision boxes) is relative to this point, so moving this one value moves everything the
+// entity owns.
 struct LocationComponent {
-    Point2D loc;
+    Point2D loc;  // top-left of the entity in world units
 };
 
+// The entity's velocity. MovementSystem adds it to the location once per frame, so the units are
+// world units per frame at the game's fixed 30 frames per second, not per second.
 struct MovementComponent {
-    Point2D velocity;  // Velocity in pixels per second
+    Point2D velocity;
 };
 
+// The pull on an entity. GravitySystem adds acceleration to velocity every frame, so the units are
+// world units per frame squared; the game tunes it in those terms.
 struct GravityComponent {
-    GravityComponent(Point2D acceleration, int disabledTimer = 0)
+    // Defaulted so the sparse set can clear a removed slot with GravityComponent{}.
+    GravityComponent(Point2D acceleration = {}, int disabledTimer = 0)
         : acceleration(acceleration), disabledTimer(disabledTimer) {}
-    Point2D acceleration;  // Acceleration in pixels per second squared
-    int disabledTimer;
+    Point2D acceleration;  // per frame squared
+    int disabledTimer;     // frames left with gravity switched off (a dash sets this)
+    int wallSlideTimer = 0;  // frames left before the wall-slide sound may play again
 };
 
-// location for respawning
+// Where the entity should reappear after it dies. Kept on the player; the respawn mechanic is not
+// used by this game yet.
 struct RespawnComponent {
     Point2D loc;
 };

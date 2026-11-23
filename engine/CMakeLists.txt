@@ -26,6 +26,7 @@ set(ECS_ENGINE_FILES
     Entity.h
     MathUtil.h
     Keyboard.h
+    CollisionUtil.h
 )
 
 set(ECS_COMPONENT_FILES
@@ -54,6 +55,7 @@ set(ECS_SYSTEM_FILES
 set(ECS_MANAGER_FILES
     EntityManager.h
     SoundManager.h SoundManager.cpp
+    SoundNames.h
     SpriteManager.h SpriteManager.cpp
     SystemManager.h
     WindowManager.h WindowManager.cpp
