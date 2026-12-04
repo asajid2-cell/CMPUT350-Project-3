@@ -36,7 +36,8 @@ The frame loop in ECSEngine::Run is:
     push new scenes        scenes added during the previous frame start running now
     clear()                clear the window
     DoOneFrame()           the top scene asks its SystemManager to run its systems in order;
-                           kSceneDone pops the scene
+                           kSceneDone, or a PopScene call from a system, removes the top scene
+                           here, after the frame, never while the scene is still running
     display()              the engine owns the final display call
 
 Only the top scene runs; the scenes underneath keep their state and resume when it pops.

@@ -44,7 +44,8 @@ public:
     // Adds a scene on top of the stack. It starts running (and drawing) on the next frame.
     virtual void AddScene(std::shared_ptr<SceneView<Components...>> scene) = 0;
 
-    // Removes the scene on top of the stack.
+    // Removes the scene on top of the stack. Takes effect at the end of the frame, so a system can
+    // call it and still finish the frame safely.
     virtual void PopScene() = 0;
 };
 
@@ -78,9 +79,10 @@ public:
         mNewScenes.push_back(std::move(scene));
     }
 
-    void PopScene() override {
-        if (!mScenes.empty()) mScenes.pop_back();
-    }
+    // Queues the top scene for removal. The pop happens between frames, never inside one: a system
+    // that calls this is still running inside that scene's own DoOneFrame, so popping immediately
+    // would destroy the scene and its system list under the caller.
+    void PopScene() override { ++mPopRequests; }
 
 private:
     bool ProcessEvents();
@@ -92,6 +94,7 @@ private:
 
     std::vector<std::shared_ptr<SceneView<Components...>>> mScenes;     // stack; back() runs
     std::vector<std::shared_ptr<SceneView<Components...>>> mNewScenes;  // added during a frame
+    size_t mPopRequests = 0;  // PopScene calls waiting for the end of the current frame
 
     bool mExit = false;  // set when the window closes; ProcessEvents reports it to Run
 };
@@ -118,8 +121,17 @@ void ECSEngine<Components...>::Run() {
 
         mWindowManager.GetWindow()->clear();
 
-        // Only the top scene runs. If it finishes, it comes off and whatever is underneath resumes.
-        if (mScenes.back()->DoOneFrame(this) == kSceneDone) mScenes.pop_back();
+        // Only the top scene runs. It comes off after the frame, whether it finished or a system
+        // asked for it to be popped, and whatever is underneath resumes.
+        const bool done = mScenes.back()->DoOneFrame(this) == kSceneDone;
+        size_t pops = mPopRequests;
+        mPopRequests = 0;
+        // kSceneDone and a PopScene in the same frame are the same request, so they count once.
+        if (done && pops == 0) pops = 1;
+        while (pops > 0 && !mScenes.empty()) {
+            mScenes.pop_back();
+            --pops;
+        }
 
         mWindowManager.GetWindow()->display();
     }
