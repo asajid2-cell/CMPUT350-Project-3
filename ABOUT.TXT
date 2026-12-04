@@ -1,4 +1,4 @@
-CMPUT 350 - Project 2
+CMPUT 350 - Project 3
 Platformer
 ================
 
@@ -9,23 +9,37 @@ dashes through a level built from two map files, collects stars for points, and 
 spike corridors. The first corridor is climbed by jumping between its walls; the second is wide
 enough that only the dash gets you across.
 
-The entry point is platformer/main.cpp. It builds the engine, loads the sky and world maps,
-creates the player, the HUD, the camera and the star spawner, adds the systems in order and calls
-engine.Run().
+The entry point is platformer/main.cpp. It builds the engine, creates the gameplay scene, loads the
+sky and world maps into that scene, creates the player, the HUD, the camera and the star spawner,
+adds the systems to the scene in order, adds the scene to the engine and calls engine.Run().
 
-Engine
-------
-ECSEngine<Components...> is both the engine and the EngineView the systems talk to. It owns five
-managers - entity, sound, sprite, window and system - and exposes the first four through
-EngineView, so a system never reaches into the engine itself.
+Engine and scenes
+-----------------
+ECSEngine<Components...> is both the engine and the EngineView the systems talk to. It owns the
+engine-wide resources - the window plus the sound, sprite and shader managers - and the scene
+stack. A scene (ECSScene, in Scene.h) owns its own EntityManager, SystemManager and WindowManager,
+so two scenes never see each other's entities and each has its own camera.
+
+EngineView is the per-frame API a system gets:
+  - GetSoundManager, GetSpriteManager, GetShaderManager, GetWindowManager - engine resources;
+  - GetScene - the scene currently running;
+  - MakeScene, AddScene, PopScene - the scene stack, so a system can stack a pause screen on top
+    of the game or end the scene it runs in.
+
+A scene is created with MakeScene (which shares the engine's window) and added with AddScene.
+Scenes added during a frame join the stack at the start of the next frame.
 
 The frame loop in ECSEngine::Run is:
 
-    ProcessEvents()      drain SFML events and write the keys into every InputComponent
-    clear()              clear the window
-    SystemManager::Run() run each system in the order it was added
-                         (SpriteSystem calls display() at the end of its pass)
+    ProcessEvents()        drain SFML events; key events are written into every InputComponent
+                           of the top scene
+    push new scenes        scenes added during the previous frame start running now
+    clear()                clear the window
+    DoOneFrame()           the top scene asks its SystemManager to run its systems in order;
+                           kSceneDone pops the scene
+    display()              the engine owns the final display call
 
+Only the top scene runs; the scenes underneath keep their state and resume when it pops.
 ProcessEvents only polls SFML and updates the input bitsets. Nothing else reads the window state,
 so the systems behave the same whether they are driven by the window or by a test loop.
 
@@ -49,9 +63,20 @@ SoundManager
     alive for the manager's whole life.
 
 SpriteManager
-  - Textures are cached by file path in an unordered_map, so the same sheet is loaded once. Each
-    registered sprite is an sf::Sprite cut from a rectangle of that texture, kept in a vector and
-    referred to by index (SpriteID).
+  - Owns one atlas texture. RegisterTexture copies the requested rectangle out of its source sheet
+    into the atlas and returns a SpriteID; the same file and rectangle registered twice returns the
+    existing id instead of copying again. The atlas is packed as a shelf - left to right, then a new
+    row - and grows taller when the rows run out. A SpriteID's rectangle never moves once placed,
+    because packing only appends.
+  - The single atlas is what lets the sprite system draw every sprite with one vertex array: a
+    vertex array carries one texture, so all the sprites have to live in the same one.
+  - Source sheets stay decoded in memory so a later registration from the same file does not decode
+    it again.
+
+ShaderManager
+  - Loads a fragment shader from a file and registers it under a name. GetShader returns the
+    shader or null; a sprite names its shader in SpriteComponent, and the sprite system applies it
+    to the batch. An unregistered name draws unshaded instead of failing.
 
 WindowManager
   - Owns the sf::RenderWindow and the world/screen mapping. The view is a world centre plus a
@@ -60,18 +85,20 @@ WindowManager
   - Screen-space sprites skip the conversion, which is how the HUD stays in the corner.
 
 SystemManager
-  - Owns the systems as unique_ptrs, runs them in insertion order every frame, and stops the
-    loop if one returns kExit.
+  - One per scene. Owns the systems as unique_ptrs, runs them in insertion order every frame, and
+    stops the frame if one returns kExit. Systems are told apart from the engine: a system gets the
+    EngineView for shared resources and the SceneView for the entities it works on.
 
 External APIs
 -------------
 The engine wraps SFML and exposes only what the game needs.
-  - sf::RenderWindow (owned by WindowManager) is the window; sf::Sprite and sf::Texture are the
-    drawing primitives behind SpriteComponent and SpriteManager; sf::Sound and sf::SoundBuffer are
-    the voices behind SoundManager.
-  - The four managers are the spec's: WindowManager converts between world and screen space,
+  - sf::RenderWindow (owned by WindowManager) is the window; sf::Texture is the atlas behind
+    SpriteManager and sf::VertexArray is how the sprite system draws it; sf::Shader is behind
+    ShaderManager; sf::Sound and sf::SoundBuffer are the voices behind SoundManager.
+  - The managers are the spec's: WindowManager converts between world and screen space,
     EntityManager hands out entities and their components, SoundManager stores and plays the
-    registered sounds, and SpriteManager stores and cuts the registered sprites.
+    registered sounds, SpriteManager packs the registered sprites into one atlas, and
+    ShaderManager loads fragment shaders by name.
 
 Components (12)
 ---------------
@@ -80,7 +107,8 @@ MovementComponent   velocity, integrated by MovementSystem
 GravityComponent    acceleration plus two frame timers (gravity off during a dash, wall-slide sound cooldown)
 CollisionComponent  the local collision box, last frame's box, the four side flags, and the static/dynamic bit
 InputComponent      this frame's and last frame's key bitsets, plus the wall-jump and dash state
-SpriteComponent     sprite id, the draw rect relative to the location, and world/screen space
+SpriteComponent     sprite id, the draw rect relative to the location, world/screen space, the
+                    draw layer (which also sets the parallax speed) and an optional shader name
 CameraComponent     camera position, world units per pixel, and the exclusion/speed fields
 CameraFollower      the id of the entity the camera tracks
 CameraShake         frames left and the offset added to the camera
@@ -102,9 +130,10 @@ CollisionSystem      resolves every dynamic collider against every static one, t
                      pairs, then collects stars. Details below.
 ScoreSystem          rewrites the three digit sprites from the score every frame.
 CameraSystem         the three-zone follow plus the shake offset.
-SpriteSystem         asserts a LocationComponent, converts each sprite's box to screen space (or
-                     uses it directly in screen space), sets the sf::Sprite's position and size,
-                     draws it, and calls display() at the end.
+SpriteSystem         collects every sprite, converts each box to screen space (world sprites get
+                     the layer's parallax offset first; screen-space sprites skip the camera),
+                     sorts by (layer, shader), and emits one vertex array per run. Each quad is two
+                     triangles whose UVs point into the atlas, so the whole run is one draw call.
 SpawnSystem          counts the spawner down, creates stars with a random heading, and culls stars
                      that are more than a screen from the camera.
 
@@ -156,13 +185,23 @@ What a getter returns, and how long it stays valid.
     overlapping plays of the same sound cut each other off.
   - GetSprite returns a reference into the sprite vector. It is valid until the next
     RegisterTexture, which can grow the vector. The SpriteID itself stays valid.
+  - GetTexture returns the atlas by reference. It is owned by SpriteManager and stays valid until
+    the manager is destroyed; RegisterTexture refreshes it in place, so a reference already handed
+    out stays valid.
+  - GetAtlasRect returns the atlas rectangle for an id. It never moves once assigned, and the
+    reference stays valid for the manager's life.
+  - GetShader returns a pointer into the shader map, or null. It stays valid until the manager is
+    destroyed.
   - GetComponent returns a reference into that component's dense array. Adding or removing an
     entity or a component can move the array, so re-fetch after any structural change.
   - GetComponentStorage returns the whole array for a component type. The storage lives as long
     as the manager, but its elements follow the same rule.
   - The entity list is stable between structural changes but has gaps: always IsValid, and remove
     entities after the scan that found them, never during it.
-  - GetWindow returns the shared_ptr that WindowManager holds; the manager owns the window.
+  - GetWindow returns the shared_ptr that WindowManager holds; the manager owns the window. Scenes
+    share that one window; each scene has its own WindowManager for the camera.
+  - A scene is owned by the engine's stack. A shared_ptr handed to AddScene is moved into the
+    stack, so the caller should not assume its own copy keeps the scene alive.
 
 Map loading
 -----------
@@ -177,6 +216,7 @@ The asset folder defaults to "assets"; -path overrides it.
 
 Contributions
 -------------
+Project 2
 Ali Kumail Qazilbash
   - The entity manager internals (component storage, tickets, packing), the sprite manager, the
     window manager, the sprite system and the map parser.
@@ -187,6 +227,13 @@ Ahmed Sajid
   - Event processing and the input system, the collision system and its utilities, the gravity and
     movement systems, the score system and the star spawner, the sound manager and sound names, the
     wall jump and jump tuning, the star bounce, and the player, camera and HUD setup in main.
+
+Project 3 so far
+Ahmed Sajid
+  - The scene refactor: Scene.h, the scene stack and the MakeScene/AddScene/PopScene API, and the
+    systems taking (engine, scene) instead of the engine alone.
+  - The atlas sprite manager, the ShaderManager, and the vertex-array sprite system with layers,
+    parallax and per-sprite shaders.
 
 Use of AI
 ---------
