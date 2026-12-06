@@ -1,9 +1,11 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <unordered_map>
 #include <vector>
 #include "MathUtil.h"
+#include <limits>
 #include <SFML/Graphics/Sprite.hpp>
 #include <SFML/Graphics/Texture.hpp>
 
@@ -12,7 +14,7 @@ namespace ECSEngine {
 // Index into the sprite vector. An id stays valid as long as the manager lives; a sprite is never
 // unregistered.
 using SpriteID = size_t;
-
+constexpr SpriteID INVALID_SPRITE{std::numeric_limits<size_t>::max()};
 // Owns the game's textures and the sprites cut from them.
 //
 // Textures are cached by file path, so a sheet is decoded once no matter how many sprites use it;
