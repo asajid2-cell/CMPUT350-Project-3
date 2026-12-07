@@ -5,6 +5,9 @@
 #include <unordered_map>
 
 #include "MathUtil.h"
+#include "SpriteManager.h"
+#include "WindowManager.h"
+#include "SpriteComponent.h"
 #include <SFML/Graphics/Sprite.hpp>
 #include <SFML/Graphics/Texture.hpp>
 #include <SFML/Window/Keyboard.hpp>
@@ -30,6 +33,19 @@ struct InputComponent {
     float dashDir;
     std::bitset<sf::Keyboard::ScancodeCount> keydown;
     std::bitset<sf::Keyboard::ScancodeCount> lastKeydown;
+    bool BoundToKeyBoard{true};
+};
+
+struct TimedInputComponent{
+    std::bitset<sf::Keyboard::ScancodeCount> keydown;
+    int timer;
+};
+
+struct ClickComponent{
+    Vector2D mPosition; // screenspace.
+    bool isClicked;
+    bool wasClicked;
+    SpriteID bulletID;
 };
 
 }  // namespace ECSEngine

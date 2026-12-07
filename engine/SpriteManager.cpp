@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <cstdio>
 
 #include "SfHelper.h"
 
@@ -46,15 +47,24 @@ SpriteID SpriteManager::RegisterTexture(const std::string& texturePath, const Re
         source = mSourceImages.emplace(texturePath, std::move(image)).first;
     }
 
-    // Copy this rectangle into the atlas. sf::Image::copy clips the source rect to the image, so a
-    // rect that runs past the sheet edge packs what exists rather than reading out of bounds.
+    // Copy this rectangle into the atlas. sf::Image::copy fails outright when the source rect runs
+    // past the sheet edge, which happens when the art and the map disagree by a few pixels (the
+    // zombie frames are 343 wide but the map asks for 349). Fit the rect to the sheet first and keep
+    // the atlas slot at the sprite's full size, so a slightly-off authoring value cannot crash the
+    // atlas -- the missing strip just stays transparent.
     const sf::IntRect slot = Reserve(width, height);
-    const sf::IntRect sourceRectTexels({sourceX, sourceY}, {width, height});
+    const unsigned sheetWidth = source->second.getSize().x;
+    const unsigned sheetHeight = source->second.getSize().y;
+    const int fitWidth = std::max(0, std::min(width, static_cast<int>(sheetWidth) - sourceX));
+    const int fitHeight = std::max(0, std::min(height, static_cast<int>(sheetHeight) - sourceY));
+    const sf::IntRect sourceRectTexels({sourceX, sourceY}, {fitWidth, fitHeight});
     const sf::Vector2u dest(static_cast<unsigned>(slot.position.x),
                             static_cast<unsigned>(slot.position.y));
-    const bool copied = mAtlasImage.copy(source->second, dest, sourceRectTexels);
-    assert(copied && "SpriteManager::RegisterTexture could not blit into the atlas");
-    (void)copied;
+    if (fitWidth > 0 && fitHeight > 0) {
+        const bool copied = mAtlasImage.copy(source->second, dest, sourceRectTexels);
+        assert(copied && "SpriteManager::RegisterTexture could not blit into the atlas");
+        (void)copied;
+    }
 
     // The sprite points at the atlas and at just this slot, so callers keep using it exactly as they
     // did when each sprite had its own texture.

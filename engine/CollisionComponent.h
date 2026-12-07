@@ -25,6 +25,17 @@ struct CollisionComponent {
     uint8_t onRightWall : 1;   // touched a wall on the right last frame
     Rect collisionBox;         // local box, relative to the entity location
     Rect previousCollisionBox; // world box recorded at the start of the frame
+
+    enum CollisionTag { // including a collisionTag because we have different rules of collision resolution between these tags
+        PLAYER,
+        ZOMBIE,
+        BULLET,
+        UNSPECIFIED,
+    };
+
+    CollisionTag mTag{CollisionTag::UNSPECIFIED};
 };
+
+struct Bullet {};
 
 }  // namespace ECSEngine

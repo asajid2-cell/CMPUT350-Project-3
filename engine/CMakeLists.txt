@@ -38,6 +38,7 @@ set(ECS_COMPONENT_FILES
     ScoreComponent.h
     SpawnComponent.h
     SpriteComponent.h
+    AnimationComponent.h
 )
 
 set(ECS_SYSTEM_FILES
@@ -50,6 +51,8 @@ set(ECS_SYSTEM_FILES
     MovementSystem.h
     GravitySystem.h
     InputSystem.h
+    MovementAnimationSystem.h
+    EnemyMovementSystem.h
 )
 
 set(ECS_MANAGER_FILES
