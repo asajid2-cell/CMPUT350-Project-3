@@ -10,43 +10,43 @@ namespace SpriteUtilities {
 
     using namespace ECSEngine;
 
-    static constexpr float kPlayerSizeMultiplier = 2.0f;
+    [[maybe_unused]] static constexpr float kPlayerSizeMultiplier = 2.0f;
 
-    static constexpr float kPlayerPixelSizeX = 32.0f ;
-    static constexpr float kPlayerPixelSizeY = 58.0f ;
+    [[maybe_unused]] static constexpr float kPlayerPixelSizeX = 32.0f ;
+    [[maybe_unused]] static constexpr float kPlayerPixelSizeY = 58.0f ;
 
-    static constexpr float kZombiePixelSizeX = 349.0f;
-    static constexpr float kZombiePixelSizeY = 736.0f;
+    [[maybe_unused]] static constexpr float kZombiePixelSizeX = 349.0f;
+    [[maybe_unused]] static constexpr float kZombiePixelSizeY = 736.0f;
 
-    static constexpr float kPlayerSizeX = kPlayerPixelSizeX * kPlayerSizeMultiplier;
-    static constexpr float kPlayerSizeY = kPlayerPixelSizeY * kPlayerSizeMultiplier;
+    [[maybe_unused]] static constexpr float kPlayerSizeX = kPlayerPixelSizeX * kPlayerSizeMultiplier;
+    [[maybe_unused]] static constexpr float kPlayerSizeY = kPlayerPixelSizeY * kPlayerSizeMultiplier;
 
-    const std::string gResourcePath = "assets";
-    const std::string playerPath = gResourcePath + "/player";
-    const std::string zombiePath = gResourcePath + "/zombie";
+    [[maybe_unused]] const std::string gResourcePath = "assets";
+    [[maybe_unused]] const std::string playerPath = gResourcePath + "/player";
+    [[maybe_unused]] const std::string zombiePath = gResourcePath + "/zombie";
 
-    const std::string stationaryPath = playerPath + "/stationary.png";
+    [[maybe_unused]] const std::string stationaryPath = playerPath + "/stationary.png";
 
-    static auto GetAnimations = [](const std::string& direction, const std::string& playerPath ,SpriteManager& spriteManager, float pixelSizeX, float pixelSizeY) -> Animation {
+    [[maybe_unused]] static auto GetAnimations = [](const std::string& direction, const std::string& playerPath ,SpriteManager& spriteManager, float pixelSizeX, float pixelSizeY) -> Animation {
             auto first = spriteManager.RegisterTexture(playerPath + direction + "/1.png", {{0.0f,0.0f}, pixelSizeX, pixelSizeY});
             auto second = spriteManager.RegisterTexture(playerPath + direction + "/2.png", {{0.0f,0.0f}, pixelSizeX, pixelSizeY});            
             return {first,second};
         };
 
-    static auto GetPlayerAnimations = [](const std::string& direction, const std::string& playerPath ,SpriteManager& spriteManager, float pixelSizeX, float pixelSizeY) -> Animation {
+    [[maybe_unused]] static auto GetPlayerAnimations = [](const std::string& direction, const std::string& playerPath ,SpriteManager& spriteManager) -> Animation {
             auto first = spriteManager.RegisterTexture(playerPath + direction + "/1.png", {{0.0f,0.0f}, 41.0f, 58.0f});
             auto second = spriteManager.RegisterTexture(playerPath + direction + "/2.png", {{0.0f,0.0f}, 53.0f, 58.0f});            
             return {first,second};
         };
 
-    static auto GetStationaryPlayer = [&stationaryPath](SpriteManager& spriteManager) -> SpriteID {
+    [[maybe_unused]] static auto GetStationaryPlayer = [](SpriteManager& spriteManager) -> SpriteID {
         auto stationarySprite = spriteManager.RegisterTexture(
             stationaryPath,
             Rect{Point2D{0.0f, 0.0f}, kPlayerSizeX, kPlayerSizeY});
             return stationarySprite;
     };
 
-    static MovementAnimationComponent GetMovementAnimation(const std::string& playerPath ,SpriteManager& spriteManager, float pixelSizeX, float pixelSizeY){
+    [[maybe_unused]] static MovementAnimationComponent GetMovementAnimation(const std::string& playerPath ,SpriteManager& spriteManager, float pixelSizeX, float pixelSizeY){
         Animation left = GetAnimations("/Left", playerPath, spriteManager, pixelSizeX,  pixelSizeY);
         Animation right = GetAnimations("/Right", playerPath, spriteManager, pixelSizeX,  pixelSizeY);
         SpriteID stationary = spriteManager.RegisterTexture(playerPath + "/stationary.png", {{0.0f,0.0f}, pixelSizeX, pixelSizeY});

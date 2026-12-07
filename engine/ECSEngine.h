@@ -125,7 +125,7 @@ bool ECSEngine<Components...>::ProcessEvents() {
                 if (mEntityManager.template HasComponent<ClickComponent>(e.GetID()) && IsBoundToKeyboard(e, mEntityManager)){
                     ClickComponent& click = mEntityManager.template GetComponent<ClickComponent>(e.GetID());
                     click.isClicked = true;
-                    click.mPosition = {mousePressed->position.x, mousePressed->position.y};
+                    click.mPosition = {static_cast<float>(mousePressed->position.x), static_cast<float>(mousePressed->position.y)};
                 }
             }
             }

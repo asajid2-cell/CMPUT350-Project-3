@@ -211,9 +211,9 @@ private:
         Point2D locationClicked = view->GetWindowManager().WindowToWorld(clickComponent.mPosition);
         const Vector2D bulletSize{5.0f,5.0f};
         LocationComponent bulletLocation = entityManager.template GetComponent<LocationComponent>(ID);
-        auto rect = entityManager.template GetComponent<SpriteComponent>(ID).bounds;
         bulletLocation.loc += {0.0f, 10.0f};//(Point2D{rect.width, rect.height} / 2.0f);
-        CollisionComponent bulletCollision{.mTag = CollisionComponent::BULLET};
+        CollisionComponent bulletCollision;
+        bulletCollision.mTag = CollisionComponent::BULLET;
         bulletCollision.staticEntity = false;
         bulletCollision.doesDamage = true;
         bulletCollision.onCeiling = bulletCollision.onLeftWall = bulletCollision.onGround = bulletCollision.onRightWall = false;

@@ -185,7 +185,6 @@ void LoadMap(Engine& engine, const std::string& path, const std::string& file) {
                 {
                 using namespace SpriteUtilities;
                 spawnerSprite.bounds = {{0.0f,0.0f}, kPlayerSizeX, kPlayerSizeY};
-                // FIXME: Works for now but should not be hardcoded like this
                 spawnerSprite.textureID = spawner.spawnTextureID;
                 spawnerSprite.worldSpace = true;
                 }
@@ -282,9 +281,10 @@ int main(int argc, char* argv[]) {
         ECSEngine::SpriteComponent playerSpriteComp{
             stationarySprite, {ECSEngine::Point2D{0.0f, 0.0f}, kMultipliedPlayerSizex, kMultipliedPlayerSizey}, true};
 
-        ECSEngine::CollisionComponent playerCollision{.mTag = ECSEngine::CollisionComponent::PLAYER};
+        ECSEngine::CollisionComponent playerCollision{};
         playerCollision.collisionBox = {{0.0f, 0.0f}, kMultipliedPlayerSizex, kMultipliedPlayerSizey};
         playerCollision.doesDamage = false;
+        playerCollision.mTag = ECSEngine::CollisionComponent::PLAYER;
         ECSEngine::GravityComponent playerGravity{{0.0f, 1.0f}};
         ECSEngine::InputComponent playerInput{player};
         ECSEngine::CameraShake playerShake{};

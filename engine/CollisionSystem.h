@@ -76,10 +76,6 @@ private:
             const EntityID moverID = moverEntity.GetID();
             if (!entities.IsValid(moverID)) continue;
 
-            if (moverID == 354) {
-                int i = 1;
-            }
-
             if (!entities.template HasComponent<CollisionComponent>(moverID)) continue;
             if (!entities.template HasComponent<LocationComponent>(moverID)) continue;
 
@@ -95,7 +91,7 @@ private:
                     ResolveHumanStaticCollision(moverID,entities, engine);
                     break;
                 case CollisionComponent::CollisionTag::BULLET:
-                    ResolveBulletStaticCollision(moverID, entities, engine);
+                    ResolveBulletStaticCollision(moverID, entities);
                     break;
                 case CollisionComponent::CollisionTag::UNSPECIFIED:
                     break;
@@ -312,7 +308,7 @@ private:
 
     }
 
-    static void ResolveBulletStaticCollision(const EntityID& bulletID, EntityManager<Components...>& entities, EngineView<Components...>* engine) {
+    static void ResolveBulletStaticCollision(const EntityID& bulletID, EntityManager<Components...>& entities) {
         const LocationComponent& bulletLoc = entities.template GetComponent<LocationComponent>(bulletID);
         const CollisionComponent& bulletCol = entities.template GetComponent<CollisionComponent>(bulletID);
         

@@ -82,7 +82,6 @@ public:
         for (const PendingSpawn& spawn : pending) {
             const EntityID zombie = entities.CreateEntity("Zombie");
 
-            // FIXME: These are copied from main.cpp.
 
             using namespace SpriteUtilities;
             LocationComponent zombieLoc{spawn.at};
@@ -90,9 +89,9 @@ public:
             // The zombie's sprite reuses the spawner's texture and is drawn at the zombie's own box.
             SpriteComponent zombieSprite{spawn.textureID,
                                        {{0.0f, 0.0f}, kPlayerSizeX , kPlayerSizeY}, true};
-            CollisionComponent zombieCollision{.mTag = CollisionComponent::CollisionTag::ZOMBIE};
+            CollisionComponent zombieCollision;
+            zombieCollision.mTag = CollisionComponent::CollisionTag::ZOMBIE;
             GravityComponent playerGravity{{0.0f, 1.0f}};
-            // FIXME: Name.
             zombieCollision.collisionBox = {{0.0f, 0.0f}, kPlayerSizeX, kPlayerSizeY};
 
             InputComponent zombieInput;
@@ -116,7 +115,6 @@ public:
             return {first,second};
         };
 
-        auto& entityManager = engine->GetEntityManager();
         SpriteID stationarySprite = engine->GetSpriteManager().RegisterTexture(
             stationaryPath,
             Rect{Point2D{0.0f, 0.0f}, kZombiePixelSizeX, kZombiePixelSizeY});

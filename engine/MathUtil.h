@@ -86,13 +86,13 @@ struct Point2D {
 // The same type, named for when the value is a direction or offset instead of a position
 using Vector2D = Point2D;
 
-static std::ostream& operator<<(std::ostream& os, const Point2D& p) {
+[[maybe_unused]] static std::ostream& operator<<(std::ostream& os, const Point2D& p) {
     os << "(" << p.x << ", " << p.y << ")";  // Return os by reference not void so we can chain our
                                              // outputs since void breaks << chaining
     return os;
 }
 
-static Point2D operator*(float number, const Point2D& rhs) {
+[[maybe_unused]] static Point2D operator*(float number, const Point2D& rhs) {
     return Point2D(rhs.x * number, rhs.y * number);
 }
 
@@ -222,7 +222,7 @@ struct Rect {
     }
 };
 
-static std::ostream& operator<<(std::ostream& os, const Rect& r) {
+[[maybe_unused]] static std::ostream& operator<<(std::ostream& os, const Rect& r) {
     os << "Rect(" << r.topLeft << ", " << r.width << ", " << r.height << ")";
     return os;
 }
