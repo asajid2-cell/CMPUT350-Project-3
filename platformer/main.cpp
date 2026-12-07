@@ -72,6 +72,10 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
     std::string line;
 
     std::getline(fs, line);
+    // Trim a trailing carriage return before reading the dictionary digit. The map files are kept
+    // LF in the repo (.gitattributes), but one edited on Windows can pick up CRLF, and the CR makes
+    // the digit stop being the last character, so the load below would fail.
+    if (!line.empty() && line.back() == '\r') line.pop_back();
     const bool hasBounds = line.back() == '2';
     assert(line.back() == '2' || line.back() == '1');
 
@@ -140,6 +144,8 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
     
     for (size_t row = 0; row < static_cast<size_t>(pts[5]); ++row) {
         std::getline(fs, line);
+        // Same CRLF trim as above: a carriage return would make the row one character too long.
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         assert(line.size() == static_cast<size_t>(pts[4]));
 
         for (size_t col = 0; col < static_cast<size_t>(pts[4]); ++col) {

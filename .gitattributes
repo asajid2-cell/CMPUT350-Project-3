@@ -1,1 +1,7 @@
 *.h linguist-language=cpp
+
+# Data files the code reads byte-for-byte. Windows' core.autocrlf rewrites text files to CRLF on
+# checkout, and the map parser asserts on the last character of a line, so a CRLF checkout crashes
+# on Windows-built binaries. -text keeps these exactly as they are in the repo (LF).
+*.map -text
+*.frag -text

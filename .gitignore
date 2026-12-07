@@ -77,3 +77,9 @@ xcuserdata/
 cmake-build-*/
 .DS_Store
 build/
+
+# The lab image builds against the bundled SFML, and cmake/ImportSFML.cmake stops at configure time
+# if these shared objects are missing. They ship with the course's SFML bundle, so they are tracked
+# like the headers are; the generic *.so and *.so.* rules above would otherwise drop them.
+!extern/sfml-*/lib/
+!extern/sfml-*/lib/*.so.3.1
