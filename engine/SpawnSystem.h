@@ -102,7 +102,7 @@ public:
 
             TimedInputComponent timedInput;
             timedInput.keydown.set(static_cast<size_t>(zombieMove.velocity.x < 0 ? sf::Keyboard::Scancode::Left : sf::Keyboard::Scancode::Right));
-            timedInput.timer = 50;
+            timedInput.timer = 20;
 
         std::string gResourcePath = "assets";
         const std::string zombiePath = gResourcePath + "/zombie";

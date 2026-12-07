@@ -48,6 +48,9 @@ public:
                 const float width = window.GetWindowBounds().width * window.GetWorldScale();
                 const float centre = camera.position.x;
 
+                camera.position.y = entities.template GetComponent<LocationComponent>(target).loc.y;
+                // Camera always follows the y position.
+
                 // Where the player sits across the window as a fraction, 0 = left edge.
                 //   centre band  [0.30, 0.70]  -> no camera movement
                 //   tween band   [0.10, 0.30) and (0.70, 0.90] -> ease toward the player

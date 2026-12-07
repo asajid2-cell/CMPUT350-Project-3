@@ -52,8 +52,8 @@ static constexpr int kSpawnInterval = 30;
 // tall, so spawning at y = 576 puts it one tile clear of the ground.
 
 
-static constexpr float kPlayerStartX = 768.0f;
-static constexpr float kPlayerStartY = 576.0f;
+static constexpr float kPlayerStartX = 64.0f * 6.0f;
+static constexpr float kPlayerStartY = 64.0f * 7.0f;
 
 
 
