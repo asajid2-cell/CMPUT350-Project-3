@@ -78,9 +78,7 @@ public:
         constexpr auto index = idx<T>;
 
         assert(HasComponent<T>(entity));
-
-        const auto ticket = std::get<index>(mRegistries).remove(GetComponentIdx<T>(entity));
-        GetComponentIdx<T>(entity) = kNullComponent;
+        RemoveComponentAt<index>(entity);
 
     }
 

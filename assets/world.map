@@ -2,7 +2,7 @@ dictionary 2
 n spritesheet-tiles-default.png 128 64 64 64 0 0 64 64
 U spritesheet-tiles-default.png 128 192 64 64 0 0 64 64
 H spritesheet-tiles-default.png 128 128 64 64 0 0 64 64
-S spritesheet-tiles-default.png 0 64 64 64 0 0 64 64
+S zombie/stationary.png 0 0 349 736 0 0 32 58
 T spritesheet-tiles-default.png 192 192 64 64 0 0 64 64
 o spritesheet-tiles-default.png 192 0 64 64 0 0 64 64
 x spritesheet-tiles-default.png 1024 960 64 64 -1 10 66 44

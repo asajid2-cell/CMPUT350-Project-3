@@ -9,6 +9,8 @@
 #include "CameraComponent.h"
 #include "CollisionComponent.h"
 #include "CollisionUtil.h"
+#include "ECSEngine.h"
+#include "Entity.h"
 #include "EntityManager.h"
 #include "InputComponent.h"
 #include "LocationComponent.h"
@@ -16,6 +18,7 @@
 #include "ScoreComponent.h"
 #include "SoundManager.h"
 #include "SoundNames.h"
+#include "SpawnComponent.h"
 
 namespace ECSEngine {
 
@@ -53,7 +56,7 @@ public:
 
         ResolveStatics(engine, entities);
         ResolveDynamicPairs(entities);
-        CollectStars(engine, entities);
+        //CollectStars(engine, entities);
 
         return kContinue;
     }
@@ -72,15 +75,280 @@ private:
         for (const Entity& moverEntity : entities) {
             const EntityID moverID = moverEntity.GetID();
             if (!entities.IsValid(moverID)) continue;
+
+            if (moverID == 354) {
+                int i = 1;
+            }
+
             if (!entities.template HasComponent<CollisionComponent>(moverID)) continue;
             if (!entities.template HasComponent<LocationComponent>(moverID)) continue;
 
+
+
+            
+
             auto& mover = entities.template GetComponent<CollisionComponent>(moverID);
-            if (mover.staticEntity) continue;
+
+            switch(mover.mTag) {
+                case CollisionComponent::CollisionTag::PLAYER:
+                case CollisionComponent::CollisionTag::ZOMBIE:
+                    ResolveHumanStaticCollision(moverID,entities, engine);
+                    break;
+                case CollisionComponent::CollisionTag::BULLET:
+                    ResolveBulletStaticCollision(moverID, entities, engine);
+                    break;
+                case CollisionComponent::CollisionTag::UNSPECIFIED:
+                    break;
+            }
+
+
+    }
+    }   
+
+    // Two loose objects that run into each other. The assignment leaves the exact behaviour open,
+    // so this is an elastic swap: they push apart along the line between their centres and trade
+    // velocity along that line. Bouncing off each other is more interesting to watch than passing
+    // through, and it keeps the field from collapsing into a pile.
+    static void ResolveDynamicPairs(EntityManager<Components...>& entities) {
+        std::vector<EntityID> bouncers;
+        std::vector<EntityID> RemoveQueue;
+
+        for (const Entity& entity : entities) {
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (!entities.template HasComponent<CollisionComponent>(id)) continue;
+            if (!entities.template HasComponent<LocationComponent>(id)) continue;
+            if (!entities.template HasComponent<MovementComponent>(id)) continue;
+            //if (entities.template HasComponent<InputComponent>(id)) continue;  // the player handles itself
+            if (entities.template GetComponent<CollisionComponent>(id).staticEntity) continue;
+            bouncers.push_back(id);
+        }
+
+        for (size_t i = 0; i < bouncers.size(); ++i) {
+            for (size_t j = i + 1; j < bouncers.size(); ++j) {
+                const EntityID aID = bouncers[i];
+                const EntityID bID = bouncers[j];
+
+                const auto& aCol = entities.template GetComponent<CollisionComponent>(aID);
+                const auto& bCol = entities.template GetComponent<CollisionComponent>(bID);
+                const auto& aLoc = entities.template GetComponent<LocationComponent>(aID);
+                const auto& bLoc = entities.template GetComponent<LocationComponent>(bID);
+
+                const auto& aTag = aCol.mTag;
+                const auto& bTag = bCol.mTag;
+
+
+
+                const Rect aBox = CollisionUtil::WorldBox(aCol, aLoc);
+                const Rect bBox = CollisionUtil::WorldBox(bCol, bLoc);
+                if (!CollisionUtil::Overlaps(aBox, bBox)) continue;
+
+                if ((aTag == CollisionComponent::PLAYER && bTag == CollisionComponent::BULLET) || 
+                    (aTag == CollisionComponent::BULLET && bTag == CollisionComponent::PLAYER)) 
+                    continue;
+
+                if ((aTag == CollisionComponent::ZOMBIE) && (bTag == CollisionComponent::ZOMBIE)) continue;
+
+                if ((aTag == CollisionComponent::ZOMBIE && bTag == CollisionComponent::BULLET) || 
+                    (aTag == CollisionComponent::BULLET && bTag == CollisionComponent::ZOMBIE)) {
+                        RemoveQueue.push_back(aID);
+                        RemoveQueue.push_back((bID));
+                        // WARNING: this might end up holding duplicate entity ID's if an entity has multiple collisions
+                        // Given our purposes this wont be a huge issue.
+
+                }
+
+                const Point2D depth = CollisionUtil::Penetration(aBox, bBox);
+
+                // Separate along the shallower axis, moving both half of the overlap each.
+                auto& aLocMut = entities.template GetComponent<LocationComponent>(aID);
+                auto& bLocMut = entities.template GetComponent<LocationComponent>(bID);
+                if (std::abs(depth.x) < std::abs(depth.y)) {
+                    aLocMut.loc.x += depth.x * 0.5f;
+                    bLocMut.loc.x -= depth.x * 0.5f;
+                } else {
+                    aLocMut.loc.y += depth.y * 0.5f;
+                    bLocMut.loc.y -= depth.y * 0.5f;
+                }
+
+                // Trade the velocity along the axis they were separated on, damped, so the two
+                // stars rebound off one another rather than merging.
+                auto& aVel = entities.template GetComponent<MovementComponent>(aID).velocity;
+                auto& bVel = entities.template GetComponent<MovementComponent>(bID).velocity;
+                if (std::abs(depth.x) < std::abs(depth.y)) {
+                    std::swap(aVel.x, bVel.x);
+                    aVel.x *= kStarBounceDamping;
+                    bVel.x *= kStarBounceDamping;
+                } else {
+                    std::swap(aVel.y, bVel.y);
+                    aVel.y *= kStarBounceDamping;
+                    bVel.y *= kStarBounceDamping;
+                }
+            }
+        }
+
+        auto KillEntity = [&entities](const EntityID& entity) -> void  {
+            if (!entities.IsValid(entity)) return; // to account for duplicates in the RemoveFrom vector
+            if (entities.template HasComponent<FromSpawnComponent>(entity)){
+            const FromSpawnComponent& spawnComp = entities.template GetComponent<FromSpawnComponent>(entity);
+            SpawnComponent& spawner = entities.template GetComponent<SpawnComponent>(spawnComp.spawnerID);
+            spawner.totalSpawns++; // the spawned entity is dead so the spawner is free to spawn more.
+            }
+
+            entities.RemoveEntity(entity);
+
+            return;
+        };
+
+        for (const auto& id : RemoveQueue) KillEntity(id);
+
+
+    }
+
+    // A star is a dynamic collider that moves and is not the player: the player owns an InputComponent,
+    // a star owns a MovementComponent. The score holder is the one entity with a ScoreComponent and no
+    // collider, so a star carries no score of its own -- every star is worth kScorePoints.
+    static void CollectStars(EngineView<Components...>* engine,
+                             EntityManager<Components...>& entities) {
+        std::vector<EntityID> collected;
+
+        // Find the score holder once, outside the loop.
+        EntityID holder = std::numeric_limits<EntityID>::max();
+        for (const Entity& entity : entities) {
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (!entities.template HasComponent<ScoreComponent>(id)) continue;
+            if (entities.template HasComponent<CollisionComponent>(id)) continue;
+            holder = id;
+            break;
+        }
+        if (holder == std::numeric_limits<EntityID>::max()) return;
+
+        for (const Entity& starEntity : entities) {
+            const EntityID starID = starEntity.GetID();
+            if (starID == holder) continue;
+            if (!entities.IsValid(starID)) continue;
+            if (!entities.template HasComponent<CollisionComponent>(starID)) continue;
+            if (!entities.template HasComponent<LocationComponent>(starID)) continue;
+            if (!entities.template HasComponent<MovementComponent>(starID)) continue;
+
+            const auto& starCol = entities.template GetComponent<CollisionComponent>(starID);
+            if (starCol.staticEntity) continue;
+
+            const auto& starLoc = entities.template GetComponent<LocationComponent>(starID);
+            const Rect starBox = CollisionUtil::WorldBox(starCol, starLoc);
+
+            // Only the player collects: an entity with an InputComponent.
+            for (const Entity& otherEntity : entities) {
+                const EntityID otherID = otherEntity.GetID();
+                if (otherID == starID) continue;
+                if (!entities.IsValid(otherID)) continue;
+                if (!entities.template HasComponent<InputComponent>(otherID)) continue;
+                if (!entities.template HasComponent<CollisionComponent>(otherID)) continue;
+                if (!entities.template HasComponent<LocationComponent>(otherID)) continue;
+
+                const auto& otherCol = entities.template GetComponent<CollisionComponent>(otherID);
+                const auto& otherLoc = entities.template GetComponent<LocationComponent>(otherID);
+                if (!CollisionUtil::Overlaps(starBox, CollisionUtil::WorldBox(otherCol, otherLoc)))
+                    continue;
+
+                entities.template GetComponent<ScoreComponent>(holder).score += kScorePoints;
+                Play(engine, SoundName::kStar);
+                collected.push_back(starID);
+                break;
+            }
+        }
+
+        // Removal happens after the scan, never during it: RemoveEntity frees a slot and could hand
+        // the same slot straight back to the next caller.
+        for (EntityID id : collected) entities.RemoveEntity(id);
+    }
+
+    // Kick the camera opposite the motion, scaled by how fast we were going into the contact, so a
+    // slow walk is a nudge and a dash into a wall is a real jolt. `hitVelocity` is the velocity from
+    // before the resolve: by now the collision axis has been zeroed, and reading it here would always
+    // measure zero and shake nothing.
+    static void AddShake(EntityManager<Components...>& entities, EntityID mover,
+                         const Point2D& hitVelocity) {
+        if (!entities.template HasComponent<MovementComponent>(mover)) return;
+        if (!entities.template HasComponent<CameraShake>(mover)) return;
+
+        const float speed =
+            std::sqrt(hitVelocity.x * hitVelocity.x + hitVelocity.y * hitVelocity.y);
+        if (speed < 0.01f) return;
+
+        auto& shake = entities.template GetComponent<CameraShake>(mover);
+        shake.frameLimit = kShakeFrames;
+        shake.offset = {-hitVelocity.x * kShakePerSpeed, -hitVelocity.y * kShakePerSpeed};
+    }
+
+    static void ResolveHumanBulletCollision(const EntityID& bulletID, const EntityID& humanID, EntityManager<Components...>& entities, EngineView<Components...>* engine,std::vector<EntityID>& RemoveQueue){
+        const CollisionComponent& humanCollision = entities.template GetComponent<CollisionComponent>(humanID);
+        if (humanCollision.mTag == CollisionComponent::PLAYER) return; // Bullets do not collide with the player. Only zombies.
+        const CollisionComponent& bulletCollision = entities.template GetComponent<CollisionComponent>(bulletID);
+
+        const LocationComponent& humanLoc = entities.template GetComponent<LocationComponent>(humanID);
+        const LocationComponent& bulletLoc = entities.template GetComponent<LocationComponent>(bulletID);
+
+        const Rect humanBox = CollisionUtil::WorldBox(humanCollision, humanLoc);
+        const Rect bulletBox = CollisionUtil::WorldBox(bulletCollision, bulletLoc);
+
+        if (!CollisionUtil::Overlaps(humanBox, bulletBox)) return; // do nothing if enemy and bullet arent colliding.
+
+        auto KillEntity = [&entities](const EntityID& entity) -> void  {
+            if (entities.template HasComponent<FromSpawnComponent>(entity)){
+            const FromSpawnComponent& spawnComp = entities.template GetComponent<FromSpawnComponent>(entity);
+            SpawnComponent& spawner = entities.template GetComponent<SpawnComponent>(spawnComp.spawnerID);
+            spawner.totalSpawns++; // the spawned entity is dead so the spawner is free to spawn more.
+            }
+
+            entities.RemoveEntity(entity);
+
+            return;
+        }; // FIXME: this should be a more globally accessible function somwhere else.
+
+        RemoveQueue.push_back(bulletID);
+        RemoveQueue.push_back(humanID);
+
+    }
+
+    static void ResolveBulletStaticCollision(const EntityID& bulletID, EntityManager<Components...>& entities, EngineView<Components...>* engine) {
+        const LocationComponent& bulletLoc = entities.template GetComponent<LocationComponent>(bulletID);
+        const CollisionComponent& bulletCol = entities.template GetComponent<CollisionComponent>(bulletID);
+        
+        const auto bulletCollisionBox = CollisionUtil::WorldBox(bulletCol, bulletLoc);
+
+        for (const auto& staticEntity : entities) {
+            const EntityID staticEntityID = staticEntity.GetID();
+            if (staticEntityID == bulletID) continue;
+                if (!entities.IsValid(staticEntityID)) continue;
+                if (!entities.template HasComponent<CollisionComponent>(staticEntityID)) continue;
+                if (!entities.template HasComponent<LocationComponent>(staticEntityID)) continue;
+
+                const auto& staticLoc = entities.template GetComponent<LocationComponent>(staticEntityID);
+                const auto& staticCol = entities.template GetComponent<CollisionComponent>(staticEntityID);
+
+                if (!staticCol.staticEntity) continue; // only care about bullets collision w/ static entities like tiles.
+
+                const auto& staticCollisionBox = CollisionUtil::WorldBox(staticCol, staticLoc);
+
+                if (CollisionUtil::Overlaps(bulletCollisionBox, staticCollisionBox)) {
+                    entities.RemoveEntity(bulletID);
+                    return;
+                }
+        }
+
+    }
+
+
+    static void ResolveHumanStaticCollision(const EntityID& moverID, EntityManager<Components...>& entities, EngineView<Components...>* engine) {
+
+        auto& mover = entities.template GetComponent<CollisionComponent>(moverID);
+        if (mover.staticEntity) return;
 
             // The player owns an InputComponent; every other mover is a loose object (a star), which
             // bounces and does not make a footstep when it settles.
-            const bool isPlayer = entities.template HasComponent<InputComponent>(moverID);
+            const bool isPlayer = mover.mTag == CollisionComponent::CollisionTag::PLAYER || mover.mTag == CollisionComponent::CollisionTag::ZOMBIE;
 
             // Where we were before this frame's resolve. A "hit" is a transition from no contact to
             // contact, so all four have to be read before the flags are cleared. Without the edges the
@@ -101,9 +369,11 @@ private:
             // A mover with no velocity cannot be resolved meaningfully; the bounce and shake below
             // both need one. MovementSystem moved every mover by exactly its velocity this frame,
             // so subtracting it recovers the box the tile loop started from.
-            if (!entities.template HasComponent<MovementComponent>(moverID)) continue;
+            if (!entities.template HasComponent<MovementComponent>(moverID)) return;
             auto& velocity = entities.template GetComponent<MovementComponent>(moverID).velocity;
             const Point2D startTopLeft = mover.collisionBox.topLeft + (moverLoc.loc - velocity);
+
+
 
             for (const Entity& tileEntity : entities) {
                 const EntityID tileID = tileEntity.GetID();
@@ -113,6 +383,7 @@ private:
                 if (!entities.template HasComponent<LocationComponent>(tileID)) continue;
 
                 const auto& tile = entities.template GetComponent<CollisionComponent>(tileID);
+
                 if (!tile.staticEntity) continue;
 
                 const auto& tileLoc = entities.template GetComponent<LocationComponent>(tileID);
@@ -137,7 +408,7 @@ private:
 
                 // Who bounces and who stops? The player stops against a wall; a loose object (star)
                 // ricochets and loses speed rather than sticking to it.
-                const bool bounces = !isPlayer;
+                constexpr bool bounces = false;
 
                 const auto old_vel = velocity; // velocity prior to detecting the collision
 
@@ -217,145 +488,8 @@ private:
             // after every tile is considered -- inside the tile loop it fires again for each floor
             // tile the player overlaps. Only the player lands audibly; a settling star does not.
             if (isPlayer && !wasOnGround && mover.onGround) Play(engine, SoundName::kLand);
-        }
-    }
+        
 
-    // Two loose objects that run into each other. The assignment leaves the exact behaviour open,
-    // so this is an elastic swap: they push apart along the line between their centres and trade
-    // velocity along that line. Bouncing off each other is more interesting to watch than passing
-    // through, and it keeps the field from collapsing into a pile.
-    static void ResolveDynamicPairs(EntityManager<Components...>& entities) {
-        std::vector<EntityID> bouncers;
-        for (const Entity& entity : entities) {
-            const EntityID id = entity.GetID();
-            if (!entities.IsValid(id)) continue;
-            if (!entities.template HasComponent<CollisionComponent>(id)) continue;
-            if (!entities.template HasComponent<LocationComponent>(id)) continue;
-            if (!entities.template HasComponent<MovementComponent>(id)) continue;
-            if (entities.template HasComponent<InputComponent>(id)) continue;  // the player handles itself
-            if (entities.template GetComponent<CollisionComponent>(id).staticEntity) continue;
-            bouncers.push_back(id);
-        }
-
-        for (size_t i = 0; i < bouncers.size(); ++i) {
-            for (size_t j = i + 1; j < bouncers.size(); ++j) {
-                const EntityID aID = bouncers[i];
-                const EntityID bID = bouncers[j];
-
-                const auto& aCol = entities.template GetComponent<CollisionComponent>(aID);
-                const auto& bCol = entities.template GetComponent<CollisionComponent>(bID);
-                const auto& aLoc = entities.template GetComponent<LocationComponent>(aID);
-                const auto& bLoc = entities.template GetComponent<LocationComponent>(bID);
-
-                const Rect aBox = CollisionUtil::WorldBox(aCol, aLoc);
-                const Rect bBox = CollisionUtil::WorldBox(bCol, bLoc);
-                if (!CollisionUtil::Overlaps(aBox, bBox)) continue;
-
-                const Point2D depth = CollisionUtil::Penetration(aBox, bBox);
-
-                // Separate along the shallower axis, moving both half of the overlap each.
-                auto& aLocMut = entities.template GetComponent<LocationComponent>(aID);
-                auto& bLocMut = entities.template GetComponent<LocationComponent>(bID);
-                if (std::abs(depth.x) < std::abs(depth.y)) {
-                    aLocMut.loc.x += depth.x * 0.5f;
-                    bLocMut.loc.x -= depth.x * 0.5f;
-                } else {
-                    aLocMut.loc.y += depth.y * 0.5f;
-                    bLocMut.loc.y -= depth.y * 0.5f;
-                }
-
-                // Trade the velocity along the axis they were separated on, damped, so the two
-                // stars rebound off one another rather than merging.
-                auto& aVel = entities.template GetComponent<MovementComponent>(aID).velocity;
-                auto& bVel = entities.template GetComponent<MovementComponent>(bID).velocity;
-                if (std::abs(depth.x) < std::abs(depth.y)) {
-                    std::swap(aVel.x, bVel.x);
-                    aVel.x *= kStarBounceDamping;
-                    bVel.x *= kStarBounceDamping;
-                } else {
-                    std::swap(aVel.y, bVel.y);
-                    aVel.y *= kStarBounceDamping;
-                    bVel.y *= kStarBounceDamping;
-                }
-            }
-        }
-    }
-
-    // A star is a dynamic collider that moves and is not the player: the player owns an InputComponent,
-    // a star owns a MovementComponent. The score holder is the one entity with a ScoreComponent and no
-    // collider, so a star carries no score of its own -- every star is worth kScorePoints.
-    static void CollectStars(EngineView<Components...>* engine,
-                             EntityManager<Components...>& entities) {
-        std::vector<EntityID> collected;
-
-        // Find the score holder once, outside the loop.
-        EntityID holder = std::numeric_limits<EntityID>::max();
-        for (const Entity& entity : entities) {
-            const EntityID id = entity.GetID();
-            if (!entities.IsValid(id)) continue;
-            if (!entities.template HasComponent<ScoreComponent>(id)) continue;
-            if (entities.template HasComponent<CollisionComponent>(id)) continue;
-            holder = id;
-            break;
-        }
-        if (holder == std::numeric_limits<EntityID>::max()) return;
-
-        for (const Entity& starEntity : entities) {
-            const EntityID starID = starEntity.GetID();
-            if (starID == holder) continue;
-            if (!entities.IsValid(starID)) continue;
-            if (!entities.template HasComponent<CollisionComponent>(starID)) continue;
-            if (!entities.template HasComponent<LocationComponent>(starID)) continue;
-            if (!entities.template HasComponent<MovementComponent>(starID)) continue;
-
-            const auto& starCol = entities.template GetComponent<CollisionComponent>(starID);
-            if (starCol.staticEntity) continue;
-
-            const auto& starLoc = entities.template GetComponent<LocationComponent>(starID);
-            const Rect starBox = CollisionUtil::WorldBox(starCol, starLoc);
-
-            // Only the player collects: an entity with an InputComponent.
-            for (const Entity& otherEntity : entities) {
-                const EntityID otherID = otherEntity.GetID();
-                if (otherID == starID) continue;
-                if (!entities.IsValid(otherID)) continue;
-                if (!entities.template HasComponent<InputComponent>(otherID)) continue;
-                if (!entities.template HasComponent<CollisionComponent>(otherID)) continue;
-                if (!entities.template HasComponent<LocationComponent>(otherID)) continue;
-
-                const auto& otherCol = entities.template GetComponent<CollisionComponent>(otherID);
-                const auto& otherLoc = entities.template GetComponent<LocationComponent>(otherID);
-                if (!CollisionUtil::Overlaps(starBox, CollisionUtil::WorldBox(otherCol, otherLoc)))
-                    continue;
-
-                entities.template GetComponent<ScoreComponent>(holder).score += kScorePoints;
-                Play(engine, SoundName::kStar);
-                collected.push_back(starID);
-                break;
-            }
-        }
-
-        // Removal happens after the scan, never during it: RemoveEntity frees a slot and could hand
-        // the same slot straight back to the next caller.
-        for (EntityID id : collected) entities.RemoveEntity(id);
-    }
-
-    // Kick the camera opposite the motion, scaled by how fast we were going into the contact, so a
-    // slow walk is a nudge and a dash into a wall is a real jolt. `hitVelocity` is the velocity from
-    // before the resolve: by now the collision axis has been zeroed, and reading it here would always
-    // measure zero and shake nothing.
-    static void AddShake(EntityManager<Components...>& entities, EntityID mover,
-                         const Point2D& hitVelocity) {
-        if (!entities.template HasComponent<MovementComponent>(mover)) return;
-        if (!entities.template HasComponent<CameraShake>(mover)) return;
-
-        const float speed =
-            std::sqrt(hitVelocity.x * hitVelocity.x + hitVelocity.y * hitVelocity.y);
-        if (speed < 0.01f) return;
-
-        auto& shake = entities.template GetComponent<CameraShake>(mover);
-        shake.frameLimit = kShakeFrames;
-        shake.offset = {-hitVelocity.x * kShakePerSpeed, -hitVelocity.y * kShakePerSpeed};
     }
 };
 

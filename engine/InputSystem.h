@@ -3,9 +3,16 @@
 #include <algorithm>
 
 #include "CollisionComponent.h"
+#include "ECSEngine.h"
+#include "Entity.h"
+#include "InputComponent.h"
 #include "Keyboard.h"
+#include "LocationComponent.h"
+#include "MathUtil.h"
 #include "SoundManager.h"
 #include "SoundNames.h"
+#include "SpriteComponent.h"
+#include "WindowManager.h"
 
 namespace ECSEngine {
 
@@ -67,6 +74,7 @@ public:
             if (!entities.IsValid(id)) continue;                        // skip the gaps removals leave
             if (!entities.template HasComponent<InputComponent>(id)) continue;
             if (!entities.template HasComponent<MovementComponent>(id)) continue;
+            HandleClick(id, engine);
 
             auto& input = entities.template GetComponent<InputComponent>(id);
             auto& movement = entities.template GetComponent<MovementComponent>(id);
@@ -193,6 +201,43 @@ private:
         s.dash  = input.keydown.test(Key::C);
         return s;
     }
+
+    void HandleClick(const EntityID& ID, EngineView<Components...>* view) {
+        auto& entityManager = view->GetEntityManager();
+        if (!entityManager.template HasComponent<ClickComponent>(ID)) return;
+
+        ClickComponent& clickComponent = entityManager.template GetComponent<ClickComponent>(ID);
+        if (clickComponent.isClicked && !clickComponent.wasClicked) {
+        Point2D locationClicked = view->GetWindowManager().WindowToWorld(clickComponent.mPosition);
+        const Vector2D bulletSize{5.0f,5.0f};
+        LocationComponent bulletLocation = entityManager.template GetComponent<LocationComponent>(ID);
+        auto rect = entityManager.template GetComponent<SpriteComponent>(ID).bounds;
+        bulletLocation.loc += {0.0f, 10.0f};//(Point2D{rect.width, rect.height} / 2.0f);
+        CollisionComponent bulletCollision{.mTag = CollisionComponent::BULLET};
+        bulletCollision.staticEntity = false;
+        bulletCollision.doesDamage = true;
+        bulletCollision.onCeiling = bulletCollision.onLeftWall = bulletCollision.onGround = bulletCollision.onRightWall = false;
+        bulletCollision.collisionBox = {{0.0f,0.0f},bulletSize.x, bulletSize.y};
+    
+        MovementComponent bulletMovement{locationClicked - bulletLocation.loc};
+        bulletMovement.velocity.Normalize();
+        bulletMovement.velocity = bulletMovement.velocity * 30.0f;
+        SpriteComponent bulletSprite{clickComponent.bulletID,{{0.0f,0.0f}, bulletSize.x, bulletSize.y},true};
+
+        GravityComponent gravity{{1.0f, 0.0f}};
+
+        auto newBullet = entityManager.CreateEntity("Bullet");
+        entityManager.template AddComponent<LocationComponent>(newBullet, bulletLocation);
+        entityManager.template AddComponent<CollisionComponent>(newBullet, bulletCollision);
+        entityManager.template AddComponent<MovementComponent>(newBullet, bulletMovement);
+        entityManager.template AddComponent<SpriteComponent>(newBullet, bulletSprite);
+
+        }
+
+        clickComponent.wasClicked = clickComponent.isClicked;
+    }
+
+    
 };
 
 }  // namespace ECSEngine

@@ -15,6 +15,7 @@ class Entity {
 public:
     // The id this handle refers to.
     EntityID GetID() const { return mID; }
+    
 
 private:
     Entity() = default;

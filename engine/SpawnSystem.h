@@ -5,27 +5,35 @@
 #include <vector>
 
 #include "CollisionComponent.h"
+#include "Entity.h"
 #include "EntityManager.h"
 #include "InputComponent.h"
 #include "LocationComponent.h"
+#include "MathUtil.h"
 #include "ScoreComponent.h"
+#include "EntitySpecs.h"
+#include "AnimationComponent.h"
 #include "SpriteComponent.h"
 #include "SpawnComponent.h"
+#include <SFML/Window/Keyboard.hpp>
+
+// FIXME: These variables are duplicated from main.cpp
 
 namespace ECSEngine {
 
-// A spawned star: 32 units across, worth one point, thrown at a fixed speed in a random direction.
-const float kStarSize = 32.0f;
-const float kStarSpeed = 6.0f;
+// A spawned zombie: 32 units across, worth one point, thrown at a fixed speed in a random direction.
+
+
+constexpr size_t kSpawnLimit{5};
 
 // One shared generator. Seeded from random_device so runs differ, which is fine here: nothing about
-// the game's correctness depends on the star directions.
-inline std::mt19937& StarRng() {
+// the game's correctness depends on the zombie directions.
+inline std::mt19937& zombieRng() {
     static std::mt19937 gen{std::random_device{}()};
     return gen;
 }
 
-// Walks every spawner, counts its timer down, and once it fires builds a star entity. New entities
+// Walks every spawner, counts its timer down, and once it fires builds a zombie entity. New entities
 // are created after the scan, never during it, because CreateEntity can reallocate the entity
 // storage while we are iterating it.
 template <typename... Components>
@@ -43,6 +51,7 @@ public:
             Point2D at;
             SpriteID textureID;
             Point2D velocity;
+            EntityID spawnerID;
         };
         std::vector<PendingSpawn> pending;
 
@@ -62,41 +71,82 @@ public:
                 if (spawner.totalSpawns > 0) --spawner.totalSpawns;  // -1 means unlimited
 
                 std::uniform_real_distribution<float> angle(0.0f, 6.2831853f);
-                const float theta = angle(StarRng());
+                const float theta = angle(zombieRng());
+                constexpr auto speed = 2.0f;
                 pending.push_back({{loc.loc.x, loc.loc.y},
                                    spawner.spawnTextureID,
-                                   {std::cos(theta) * kStarSpeed, std::sin(theta) * kStarSpeed}});
+                                   {std::cos(theta) * speed, std::sin(theta) * speed}, id});
             }
         }
 
         for (const PendingSpawn& spawn : pending) {
-            const EntityID star = entities.CreateEntity("star");
+            const EntityID zombie = entities.CreateEntity("Zombie");
 
-            LocationComponent starLoc{spawn.at};
-            MovementComponent starMove{spawn.velocity};
-            // The star's sprite reuses the spawner's texture and is drawn at the star's own box.
-            SpriteComponent starSprite{spawn.textureID,
-                                       {{0.0f, 0.0f}, kStarSize, kStarSize}, true};
-            CollisionComponent starCollision{};
-            starCollision.collisionBox = {{0.0f, 0.0f}, kStarSize, kStarSize};
+            // FIXME: These are copied from main.cpp.
 
-            entities.template AddComponent<LocationComponent>(star, starLoc);
-            entities.template AddComponent<MovementComponent>(star, starMove);
-            entities.template AddComponent<SpriteComponent>(star, starSprite);
-            entities.template AddComponent<CollisionComponent>(star, starCollision);
+            using namespace SpriteUtilities;
+            LocationComponent zombieLoc{spawn.at};
+            MovementComponent zombieMove{spawn.velocity};
+            // The zombie's sprite reuses the spawner's texture and is drawn at the zombie's own box.
+            SpriteComponent zombieSprite{spawn.textureID,
+                                       {{0.0f, 0.0f}, kPlayerSizeX , kPlayerSizeY}, true};
+            CollisionComponent zombieCollision{.mTag = CollisionComponent::CollisionTag::ZOMBIE};
+            GravityComponent playerGravity{{0.0f, 1.0f}};
+            // FIXME: Name.
+            zombieCollision.collisionBox = {{0.0f, 0.0f}, kPlayerSizeX, kPlayerSizeY};
+
+            InputComponent zombieInput;
+            zombieInput.entity = zombie;
+            zombieInput.BoundToKeyBoard = false;
+
+            FromSpawnComponent zombieOrigin{spawn.spawnerID};
+
+            TimedInputComponent timedInput;
+            timedInput.keydown.set(static_cast<size_t>(zombieMove.velocity.x < 0 ? sf::Keyboard::Scancode::Left : sf::Keyboard::Scancode::Right));
+            timedInput.timer = 50;
+
+        std::string gResourcePath = "assets";
+        const std::string zombiePath = gResourcePath + "/zombie";
+        const std::string stationaryPath = zombiePath + "/stationary.png";
+
+        auto& spriteManager = engine->GetSpriteManager();
+        auto GetAnimations = [&zombiePath, &spriteManager](const std::string& direction) -> Animation {
+            auto first = spriteManager.RegisterTexture(zombiePath + direction + "/1.png", {{0.0f,0.0f}, kZombiePixelSizeX, kZombiePixelSizeY});
+            auto second = spriteManager.RegisterTexture(zombiePath + direction + "/2.png", {{0.0f,0.0f}, kZombiePixelSizeX, kZombiePixelSizeY});
+            return {first,second};
+        };
+
+        auto& entityManager = engine->GetEntityManager();
+        SpriteID stationarySprite = engine->GetSpriteManager().RegisterTexture(
+            stationaryPath,
+            Rect{Point2D{0.0f, 0.0f}, kZombiePixelSizeX, kZombiePixelSizeY});
+            
+
+        MovementAnimationComponent playerAnimations(GetAnimations("/Left"),GetAnimations("/Right"), stationarySprite,2);
+
+
+            entities.template AddComponent<MovementAnimationComponent>(zombie,playerAnimations);
+            entities.template AddComponent<LocationComponent>(zombie, zombieLoc);
+            entities.template AddComponent<MovementComponent>(zombie, zombieMove);
+            entities.template AddComponent<SpriteComponent>(zombie, zombieSprite);
+            entities.template AddComponent<CollisionComponent>(zombie, zombieCollision);
+            entities.template AddComponent<GravityComponent>(zombie, playerGravity);
+            entities.template AddComponent<InputComponent>(zombie, zombieInput);
+            entities.template AddComponent<FromSpawnComponent>(zombie,zombieOrigin);
+            entities.template AddComponent<TimedInputComponent>(zombie, timedInput);
         }
 
-        CullStars(engine, entities);
+        Cullzombies(engine, entities);
 
         return kContinue;
     }
 
 private:
-    // A star lives until it is collected or leaves the field. Without this, a star that bounces out
-    // past the map edges is never removed, so the entity list and the O(n^2) star-vs-star pass grow
-    // for the whole session. "Left the field" is measured from the camera: once a star is more than a
+    // A zombie lives until it is collected or leaves the field. Without this, a zombie that bounces out
+    // past the map edges is never removed, so the entity list and the O(n^2) zombie-vs-zombie pass grow
+    // for the whole session. "Left the field" is measured from the camera: once a zombie is more than a
     // full screen away it cannot be seen, so dropping it costs nothing.
-    static void CullStars(EngineView<Components...>* engine,
+    static void Cullzombies(EngineView<Components...>* engine,
                           EntityManager<Components...>& entities) {
         const auto& window = engine->GetWindowManager();
         const Point2D centre = window.GetWorldCenter();

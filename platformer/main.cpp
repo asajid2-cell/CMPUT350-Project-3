@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cassert>
+#include <memory>
 #include <optional>
 #include <string>
 #include <sstream>
@@ -12,8 +13,17 @@
 #include "CollisionComponent.h"
 #include "CollisionLateSystem.h"
 #include "CollisionSystem.h"
+
 #include "ECSEngine.h"
+#include "EnemyMovementSystem.h"
 #include "EntityManager.h"
+#include "AnimationComponent.h"
+
+
+#include "EnemyMovementSystem.h"
+
+
+#include "EntitySpecs.h"
 #include "GravitySystem.h"
 #include "InputComponent.h"
 #include "InputSystem.h"
@@ -28,6 +38,7 @@
 #include "SpriteComponent.h"
 #include "SpriteManager.h"
 #include "SpriteSystem.h"
+#include "MovementAnimationSystem.h"
 #include <SFML/Graphics/Texture.hpp>
 
 // Where the asset folder lives at run time. Overridable with -path so the exe can be pointed at a
@@ -39,9 +50,12 @@ static constexpr int kSpawnInterval = 30;
 
 // Where the player starts. The floor is row 10 of world.map (y = 640) and the player is one tile
 // tall, so spawning at y = 576 puts it one tile clear of the ground.
+
+
 static constexpr float kPlayerStartX = 768.0f;
 static constexpr float kPlayerStartY = 576.0f;
-static constexpr float kPlayerSize = 64.0f;
+
+
 
 // The camera never moves in y. The level is 14 rows of 64-unit tiles (896 tall) and the window is
 // 768, so a centre of 512 frames rows 2..13 -- the playable half.
@@ -51,7 +65,9 @@ static constexpr float kCameraY = 512.0f;
     ECSEngine::LocationComponent, ECSEngine::MovementComponent, ECSEngine::CollisionComponent, \
         ECSEngine::SpriteComponent, ECSEngine::SpawnComponent, ECSEngine::CameraComponent,     \
         ECSEngine::CameraFollower, ECSEngine::InputComponent, ECSEngine::GravityComponent,     \
-        ECSEngine::CameraShake, ECSEngine::ScoreComponent, ECSEngine::RespawnComponent
+        ECSEngine::CameraShake, ECSEngine::ScoreComponent, ECSEngine::RespawnComponent,        \
+        ECSEngine::MovementAnimationComponent, ECSEngine::ClickComponent, ECSEngine::FromSpawnComponent, \
+        ECSEngine::TimedInputComponent
 using Engine = ECSEngine::ECSEngine<COMPONENTS>;
 
 // Loads one .map file into the engine. A dictionary of 1 is sprites only (the sky layer); 2 adds a
@@ -164,13 +180,16 @@ void LoadMap(Engine& engine, const std::string& path, const std::string& file) {
                 spawner.spawnType = "star";
                 spawner.timeToNextSpawn = 0;  // first star after a full interval, not immediately
                 spawner.timeBetweenSpawns = kSpawnInterval;
-                spawner.totalSpawns = -1;  // keep going
-
-                spawnerSprite.bounds = sprite.bounds;
+                spawner.totalSpawns = 5;  // keep going
+                
+                {
+                using namespace SpriteUtilities;
+                spawnerSprite.bounds = {{0.0f,0.0f}, kPlayerSizeX, kPlayerSizeY};
+                // FIXME: Works for now but should not be hardcoded like this
                 spawnerSprite.textureID = spawner.spawnTextureID;
                 spawnerSprite.worldSpace = true;
-
-                entityManager.template AddComponent<ECSEngine::SpriteComponent>(id, spawnerSprite);
+                }
+                //entityManager.template AddComponent<ECSEngine::SpriteComponent>(id, spawnerSprite);
                 entityManager.template AddComponent<ECSEngine::SpawnComponent>(id, spawner);
                 entityManager.template AddComponent<ECSEngine::LocationComponent>(id, loc);
                 continue;
@@ -236,25 +255,46 @@ int main(int argc, char* argv[]) {
     // entities have the components they need.
     ECSEngine::EntityID player = 0;
     {
+
+        auto& spriteManager = engine.GetSpriteManager();
+        auto GetAnimations = [&spriteManager](const std::string& direction) -> ECSEngine::Animation {
+            auto first = spriteManager.RegisterTexture(SpriteUtilities::playerPath + direction + "/1.png", {{0.0f,0.0f}, 41.0f, 58.0f});
+            auto second = spriteManager.RegisterTexture(SpriteUtilities::playerPath + direction + "/2.png", {{0.0f,0.0f}, 53.0f, 58.0f});
+            return {first,second};
+        };
+
         auto& entityManager = engine.GetEntityManager();
-        ECSEngine::SpriteID playerSprite = engine.GetSpriteManager().RegisterTexture(
-            gResourcePath + "/spritesheet-characters-default.png",
-            ECSEngine::Rect{ECSEngine::Point2D{0.0f, 0.0f}, 128.0f, 128.0f});
+        ECSEngine::SpriteID stationarySprite = engine.GetSpriteManager().RegisterTexture(
+            SpriteUtilities::stationaryPath,
+            ECSEngine::Rect{ECSEngine::Point2D{0.0f, 0.0f}, SpriteUtilities::kPlayerPixelSizeX, SpriteUtilities::kPlayerPixelSizeY});
+        
+            
+
 
         player = entityManager.CreateEntity("player");
 
+        ECSEngine::MovementAnimationComponent playerAnimations{GetAnimations("/Left"),GetAnimations("/Right"), stationarySprite};
+
         ECSEngine::LocationComponent playerLoc{{kPlayerStartX, kPlayerStartY}};
         ECSEngine::MovementComponent playerMove{{0.0f, 0.0f}};
+        constexpr float kMultipliedPlayerSizex = SpriteUtilities::kPlayerSizeX;
+        constexpr float kMultipliedPlayerSizey = SpriteUtilities::kPlayerSizeY;
         ECSEngine::SpriteComponent playerSpriteComp{
-            playerSprite, {ECSEngine::Point2D{0.0f, 0.0f}, kPlayerSize, kPlayerSize}, true};
+            stationarySprite, {ECSEngine::Point2D{0.0f, 0.0f}, kMultipliedPlayerSizex, kMultipliedPlayerSizey}, true};
 
-        ECSEngine::CollisionComponent playerCollision{};
-        playerCollision.collisionBox = {{0.0f, 0.0f}, kPlayerSize, kPlayerSize};
+        ECSEngine::CollisionComponent playerCollision{.mTag = ECSEngine::CollisionComponent::PLAYER};
+        playerCollision.collisionBox = {{0.0f, 0.0f}, kMultipliedPlayerSizex, kMultipliedPlayerSizey};
+        playerCollision.doesDamage = false;
         ECSEngine::GravityComponent playerGravity{{0.0f, 1.0f}};
         ECSEngine::InputComponent playerInput{player};
         ECSEngine::CameraShake playerShake{};
         ECSEngine::RespawnComponent playerSpawn{{kPlayerStartX, kPlayerStartY}};
+        ECSEngine::ClickComponent playerClick;
+        playerClick.isClicked = false;
+        playerClick.wasClicked = false;
+        playerClick.bulletID = engine.GetSpriteManager().RegisterTexture(gResourcePath + "/bullet.png", {{0.0f,0.0f}, 5.0f,5.0f});
 
+        entityManager.AddComponent<ECSEngine::MovementAnimationComponent>(player, playerAnimations);
         entityManager.AddComponent<ECSEngine::LocationComponent>(player, playerLoc);
         entityManager.AddComponent<ECSEngine::MovementComponent>(player, playerMove);
         entityManager.AddComponent<ECSEngine::SpriteComponent>(player, playerSpriteComp);
@@ -263,6 +303,7 @@ int main(int argc, char* argv[]) {
         entityManager.AddComponent<ECSEngine::InputComponent>(player, playerInput);
         entityManager.AddComponent<ECSEngine::CameraShake>(player, playerShake);
         entityManager.AddComponent<ECSEngine::RespawnComponent>(player, playerSpawn);
+        entityManager.AddComponent<ECSEngine::ClickComponent>(player, playerClick);
     }
 
     // Setup score component. The HUD digit sprites come from the tiles sheet, which is where the
@@ -325,11 +366,13 @@ int main(int argc, char* argv[]) {
     sm.AddSystem(std::make_unique<ECSEngine::InputSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::GravitySystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::MovementSystem<COMPONENTS>>());
+    sm.AddSystem(std::make_unique<ECSEngine::MovementAnimationSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::CollisionSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::ScoreSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::CameraSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpriteSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpawnSystem<COMPONENTS>>());
+    sm.AddSystem(std::make_unique<ECSEngine::EnemyMovementSystem<COMPONENTS>>());
 
     engine.Run();
     return 0;

@@ -24,19 +24,24 @@ class MovementAnimationComponent{
         RIGHT,
     };
 
-    MovementAnimationComponent(const Animation& LeftAnimation, const Animation& RightAnimation, const SpriteID& StationarySprite)
-    : mLeftAnimation{LeftAnimation}, mRightAnimation{RightAnimation}, mStationary{StationarySprite}, currentAnimationStep{0} {}
+    MovementAnimationComponent(const Animation& LeftAnimation, const Animation& RightAnimation, const SpriteID& StationarySprite, const int& step = 1)
+    : mLeftAnimation{LeftAnimation}, mRightAnimation{RightAnimation}, mStationary{StationarySprite}, currentAnimationStep{0}, mStep(step) {}
 
     MovementAnimationComponent() = default;
 
     void IncrementAnimation(SpriteID& sprite) {
+        if (currentStep == 0) {
         if (mState == CurrentState::LEFT) IncrementLeftAnimation(sprite);
         else if (mState == CurrentState::RIGHT) IncrementRightAnimation(sprite);
+        }
+
+        currentStep = (currentStep - 1) % mStep;
     }
 
     void ResetState(SpriteID& sprite, const CurrentState& state) {
         mState = state;
         currentAnimationStep = 0;
+        currentStep = 0;
         switch (mState) {
             case CurrentState::STATIONARY: sprite = mStationary; break;
             case CurrentState::LEFT: sprite = mLeftAnimation[currentAnimationStep]; break;
@@ -68,6 +73,8 @@ class MovementAnimationComponent{
     SpriteID mStationary; // SpriteID for stationary sprite
     size_t currentAnimationStep;
     CurrentState mState;
+    int mStep;
+    int currentStep;
 
 
     
