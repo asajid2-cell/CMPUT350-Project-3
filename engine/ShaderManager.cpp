@@ -17,6 +17,22 @@ void ShaderManager::RegisterShader(const std::string& shaderPath, const std::str
     const bool loaded = shader.loadFromFile(shaderPath, type);
     assert(loaded && "ShaderManager::RegisterShader could not load the file");
     (void)loaded;  // in a release build an unloaded shader just draws unshaded
+
+    mSources[shaderName] = ShaderSource{shaderPath, type};
+}
+
+void ShaderManager::ReloadShaders() {
+    // Recompile through the same object rather than replacing the map: GetShader hands out pointers
+    // into it, and the game may still be holding one from before the toggle. A failed reload leaves
+    // the shader with no program, which draws unshaded -- the same outcome as a shader that was
+    // never registered, so a broken file does not take the window down with it.
+    for (auto& [name, shader] : mShaders) {
+        const auto source = mSources.find(name);
+        if (source == mSources.end()) continue;
+        const bool loaded = shader.loadFromFile(source->second.path, source->second.type);
+        assert(loaded && "ShaderManager::ReloadShaders could not recompile a shader");
+        (void)loaded;
+    }
 }
 
 sf::Shader* ShaderManager::GetShader(const std::string& shaderName) {

@@ -129,6 +129,15 @@ sf::Texture& SpriteManager::GetTexture() {
     return mTexture;
 }
 
+void SpriteManager::ReuploadTexture() {
+    // The GL name the texture holds belongs to the context that was destroyed with the old window.
+    // Replacing the object drops that dead name and leaves mTexture unnamed, so the next upload
+    // generates a name in the current context. The sprites point at the Texture object, not at the
+    // name, so reassigning in place keeps every sprite valid.
+    mTexture = sf::Texture{};
+    mTextureDirty = true;
+}
+
 const sf::IntRect& SpriteManager::GetAtlasRect(SpriteID id) const {
     assert(id < mAtlasRects.size() && "SpriteManager::GetAtlasRect: id was never registered");
     return mAtlasRects[id];

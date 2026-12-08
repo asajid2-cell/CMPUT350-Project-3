@@ -41,8 +41,22 @@ public:
     void SetUniform(const std::string& shaderName, const std::string& uniform, const sf::Glsl::Vec2& value);
     void SetUniform(const std::string& shaderName, const std::string& uniform, const sf::Glsl::Vec4& value);
 
+    // Recompile every registered shader from the file it was loaded from. Called after the window is
+    // recreated: a GLSL program lives in its context, and the new context knows nothing about the
+    // old one's programs, so a shader that is not recompiled draws nothing (or silently fails to
+    // bind). Keeping the path at registration time is what makes this possible.
+    void ReloadShaders();
+
 private:
+    // What RegisterShader was given, kept so ReloadShaders can recompile without the game having to
+    // remember every shader it registered.
+    struct ShaderSource {
+        std::string path;
+        sf::Shader::Type type;
+    };
+
     std::unordered_map<std::string, sf::Shader> mShaders;
+    std::unordered_map<std::string, ShaderSource> mSources;
 };
 
 }  // namespace ECSEngine

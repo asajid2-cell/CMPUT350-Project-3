@@ -2,6 +2,8 @@
 
 #include <memory>
 #include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "CameraComponent.h"
@@ -21,6 +23,7 @@
 #include "SystemManager.h"
 #include "WindowManager.h"
 #include <SFML/Graphics.hpp>
+#include <SFML/Graphics/Font.hpp>
 #include <SFML/Window.hpp>
 #include <SFML/Window/Event.hpp>
 #include <SFML/Window/Mouse.hpp>
@@ -83,6 +86,13 @@ public:
     // which is the same as before this existed.
     void SetClearColour(const sf::Color& colour) { mClearColour = colour; }
 
+    // Remember a font and the file it came from, so it can be reloaded after the window is recreated
+    // (its glyph pages are textures, which a new OpenGL context does not see). The font is held by
+    // reference: it has to outlive the engine, which is what a local in main does.
+    void RegisterFont(sf::Font& font, const std::string& path) {
+        mFonts.emplace_back(&font, path);
+    }
+
     SoundManager& GetSoundManager() override { return mSoundManager; }
 
     SpriteManager& GetSpriteManager() override { return mSpriteManager; }
@@ -130,10 +140,23 @@ private:
     // left the window, or the window lost focus while it was down).
     void ClearClicks();
 
+    // Re-read every bound key from the OS and store it into the live scene's input bits. For the
+    // fullscreen toggle, where we recreate the window ourselves and the held keys would otherwise
+    // be stranded: the old window is gone before it can deliver their release.
+    void ResyncKeysFromHardware();
+
+    // Rebuild everything that named an OpenGL object, after ToggleFullscreen replaced the window
+    // and with it the context: the atlas, the shaders, and the font glyph pages.
+    void RebuildGpuResources();
+
     SpriteManager mSpriteManager;
     SoundManager mSoundManager;
     ShaderManager mShaderManager;
     WindowManager mWindowManager;
+
+    // Fonts to reload on a context change. The pointer is what the scenes draw with; the path is
+    // what reopens it. Held as a pair so the engine need not know how many fonts the game has.
+    std::vector<std::pair<sf::Font*, std::string>> mFonts;
 
     std::vector<std::shared_ptr<SceneView<Components...>>> mScenes;     // stack; back() runs
     std::vector<std::shared_ptr<SceneView<Components...>>> mNewScenes;  // added during a frame
@@ -144,6 +167,10 @@ private:
     Point2D mMousePosition{0.0f, 0.0f};  // last mouse position seen by ProcessEvents
 
     bool mExit = false;  // set when the window closes; ProcessEvents reports it to Run
+
+    // Last frame's state of the fullscreen key, so Run acts on the press edge only. Polled because
+    // WindowManager does not drain events; F11 is the usual desktop shortcut for this.
+    bool mFullscreenWasDown = false;
 };
 
 template <typename... Components>
@@ -158,6 +185,17 @@ template <typename... Components>
 void ECSEngine<Components...>::Run() {
     while (!mExit) {
         ProcessEvents();
+
+        // Fullscreen toggle, on the press edge. Done here -- between frames, with no draw in flight
+        // -- because recreating the window destroys the context everything was drawn with. The
+        // resources are rebuilt before the frame below draws into the new window.
+        const bool fullscreenDown = sf::Keyboard::isKeyPressed(sf::Keyboard::Scancode::F11);
+        if (fullscreenDown && !mFullscreenWasDown) {
+            mWindowManager.ToggleFullscreen();
+            RebuildGpuResources();
+            ResyncKeysFromHardware();
+        }
+        mFullscreenWasDown = fullscreenDown;
 
         // Scenes added during the last frame join the stack now, so the run below always has one.
         for (auto& scene : mNewScenes) mScenes.push_back(std::move(scene));
@@ -198,12 +236,13 @@ void ECSEngine<Components...>::ReleaseAllKeys() {
         for (const Entity& e : entities) {
             const EntityID id = e.GetID();
             if (!entities.IsValid(id)) continue;
-            if (!entities.template HasComponent<InputComponent>(id)) continue;
-            auto& input = entities.template GetComponent<InputComponent>(id);
-            // lastKeydown goes with it, so the stale bits cannot read as a fresh press or a release
-            // edge (a jump-cut, a dash) on the first frame back.
-            input.keydown.reset();
-            input.lastKeydown.reset();
+            if (entities.template HasComponent<InputComponent>(id)) {
+                auto& input = entities.template GetComponent<InputComponent>(id);
+                // lastKeydown goes with it, so the stale bits cannot read as a fresh press or a
+                // release edge (a jump-cut, a dash) on the first frame back.
+                input.keydown.reset();
+                input.lastKeydown.reset();
+            }
         }
     }
     // A button held at the moment of focus loss never gets its release either.
@@ -226,6 +265,41 @@ void ECSEngine<Components...>::ClearClicks() {
             // "already handled", and that press would be swallowed.
             click.wasClicked = false;
         }
+    }
+}
+
+template <typename... Components>
+void ECSEngine<Components...>::ResyncKeysFromHardware() {
+    // Used after a fullscreen toggle, where our own code recreates the window. The player's keys
+    // were not released, but the old window will not deliver their KeyReleased either, so re-read
+    // the real key state. lastKeydown is set equal, so a key held across the toggle neither fires a
+    // fresh press nor reads as just-released on the first frame back.
+    for (auto& scene : mScenes) {
+        auto& entities = scene->GetEntityManager();
+        for (const Entity& e : entities) {
+            const EntityID id = e.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (!entities.template HasComponent<InputComponent>(id)) continue;
+            auto& input = entities.template GetComponent<InputComponent>(id);
+            if (!input.BoundToKeyBoard) continue;
+            for (unsigned int scan = 0; scan < sf::Keyboard::ScancodeCount; ++scan)
+                input.keydown.set(scan, sf::Keyboard::isKeyPressed(
+                                            static_cast<sf::Keyboard::Scancode>(scan)));
+            input.lastKeydown = input.keydown;
+        }
+    }
+}
+
+template <typename... Components>
+void ECSEngine<Components...>::RebuildGpuResources() {
+    // Each of these named an object in the context the old window owned. Order does not matter, but
+    // all of it has to happen before the next draw.
+    mSpriteManager.ReuploadTexture();
+    mShaderManager.ReloadShaders();
+    for (auto& [font, path] : mFonts) {
+        const bool reloaded = font->openFromFile(path);
+        assert(reloaded && "ECSEngine::RebuildGpuResources could not reopen a registered font");
+        (void)reloaded;
     }
 }
 

@@ -376,8 +376,14 @@ int main(int argc, char* argv[]) {
     sf::Font uiFont;
     sf::Font titleFont;
     const bool fontOk = uiFont.openFromFile(gResourcePath + "/DejaVuSans-Bold.ttf");
-    titleFont.openFromFile(gResourcePath + "/DejaVuSans-Bold.ttf");
+    const bool titleFontOk = titleFont.openFromFile(gResourcePath + "/DejaVuSans-Bold.ttf");
     assert(fontOk && "could not load the UI font");
+    assert(titleFontOk && "could not load the title font");
+
+    // The engine reopens both fonts if the window is recreated (F11), because a font's glyph pages
+    // are textures in the OpenGL context that a new window replaces.
+    engine.RegisterFont(uiFont, gResourcePath + "/DejaVuSans-Bold.ttf");
+    engine.RegisterFont(titleFont, gResourcePath + "/DejaVuSans-Bold.ttf");
 
     // Start at the menu. The menu's start pushes a fresh gameplay scene; the gameplay scene pushes
     // the pause scene on Escape. Three scenes, each built on demand.
@@ -407,7 +413,7 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
 
     // The scene has its own WindowManager (sharing the engine's window). The camera belongs to the
     // scene now, so the view centre and scale are set there, not on the engine.
-    engine.GetWindowManager().GetWindow()->setFramerateLimit(30);
+    engine.GetWindowManager().SetFramerateLimit(30);
     gameplay->GetWindowManager().SetWorldScale(1);
     gameplay->GetWindowManager().SetWorldCenter({kPlayerStartX, kCameraY});
 

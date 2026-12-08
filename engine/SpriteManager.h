@@ -67,6 +67,11 @@ public:
     // This sprite's rectangle inside the atlas, in texels. What a vertex-array quad maps its UVs to.
     const sf::IntRect& GetAtlasRect(SpriteID id) const;
 
+    // Re-upload the atlas on the next read. Needed after the window is recreated, because a new
+    // OpenGL context does not see the texture the old one uploaded: the pixels are still in
+    // mAtlasImage, so this just marks them for upload again rather than decoding anything.
+    void ReuploadTexture();
+
 private:
     // The atlas on the CPU side. Pixels are blitted here first because sf::Image can copy
     // rectangle-to-rectangle; the GPU copy is refreshed from it after each register.

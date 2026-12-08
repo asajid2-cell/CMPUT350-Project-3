@@ -2,12 +2,16 @@
 
 #include <cstdint>
 
+#include <SFML/Window/VideoMode.hpp>
+
 #include "SfHelper.h"
 
 namespace ECSEngine {
 
 WindowManager::WindowManager(unsigned int width, unsigned int height, const std::string& title)
-    : mWindow(std::make_shared<sf::RenderWindow>(sf::VideoMode({width, height}), title)) {}
+    : mWindow(std::make_shared<sf::RenderWindow>(sf::VideoMode({width, height}), title)),
+      mTitle(title),
+      mWindowedSize(width, height) {}
 
 // Copy: shares the window, and starts with the same camera. The scale is copied too -- a scene built
 // from the engine must not begin with an unset (zero) scale, which would divide by zero in the
@@ -15,9 +19,40 @@ WindowManager::WindowManager(unsigned int width, unsigned int height, const std:
 WindowManager::WindowManager(const WindowManager& other)
     : mWindow(other.mWindow),
       mViewCenterWorld(other.mViewCenterWorld),
-      mWorldUnitsPerPixel(other.mWorldUnitsPerPixel) {}
+      mWorldUnitsPerPixel(other.mWorldUnitsPerPixel),
+      mTitle(other.mTitle),
+      mWindowedSize(other.mWindowedSize),
+      mFullscreen(other.mFullscreen),
+      mFramerateLimit(other.mFramerateLimit) {}
 
 std::shared_ptr<sf::RenderWindow> WindowManager::GetWindow() const { return mWindow; }
+
+void WindowManager::ToggleFullscreen() {
+    // Remember the size the window has right now, so leaving fullscreen returns to it. A window
+    // the player resized since launch is the size they want back, not the constructor's.
+    if (!mFullscreen) mWindowedSize = mWindow->getSize();
+
+    const sf::Vector2u target = mFullscreen ? mWindowedSize : sf::VideoMode::getDesktopMode().size;
+    const sf::State state = mFullscreen ? sf::State::Windowed : sf::State::Fullscreen;
+
+    // RenderWindow::create closes the old window first, and closing it destroys its OpenGL context:
+    // that is why the engine re-uploads the atlas, recompiles the shaders and reopens the fonts
+    // afterwards, since every GPU handle they held was named by the dead context. create() also
+    // runs initialize(), which resets the frame cap to uncapped, so the cap goes back on here too.
+    //
+    // The desktop's own bit depth, so a toggle does not quietly change it. State::Fullscreen already
+    // makes the window borderless, so the style is the same in both directions.
+    const sf::VideoMode mode(target, sf::VideoMode::getDesktopMode().bitsPerPixel);
+    mWindow->create(mode, mTitle, sf::Style::Default, state);
+    if (mFramerateLimit > 0) mWindow->setFramerateLimit(mFramerateLimit);
+
+    mFullscreen = !mFullscreen;
+}
+
+void WindowManager::SetFramerateLimit(unsigned int limit) {
+    mFramerateLimit = limit;
+    mWindow->setFramerateLimit(limit);
+}
 
 Rect WindowManager::GetWindowBounds() const {
     auto windowSize = SfHelper::PntSf(mWindow->getSize()); 

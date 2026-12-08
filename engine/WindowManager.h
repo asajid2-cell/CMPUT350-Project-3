@@ -1,8 +1,11 @@
 #pragma once
 
+#include <string>
+
 #include "MathUtil.h"
 #include <SFML/Graphics.hpp>
 #include <SFML/Graphics/RenderWindow.hpp>
+#include <SFML/System/Vector2.hpp>
 #include <SFML/Window.hpp>
 
 namespace ECSEngine {
@@ -29,6 +32,17 @@ public:
 
     // The window's size in pixels, with its top-left at (0, 0).
     Rect GetWindowBounds() const;
+
+    // Switch between a floating window and borderless fullscreen on the current desktop mode. The
+    // windowed size is remembered, so toggling back returns to the size the window had when it went
+    // fullscreen rather than to a default. Recreating the window also resets its frame cap, so this
+    // puts back whatever SetFramerateLimit was last given.
+    void ToggleFullscreen();
+    bool IsFullscreen() const { return mFullscreen; }
+
+    // Records the cap on the shared window as well as applying it: ToggleFullscreen recreates the
+    // window, which drops the cap to uncapped, so it has to be re-applied afterwards.
+    void SetFramerateLimit(unsigned int limit);
 
     // Puts worldPt at screenPt by moving the view centre.
     void SetCamera(const Point2D& worldPt, const Point2D& screenPt);
@@ -65,6 +79,14 @@ private:
     Vector2D windowSize() const;  // size of the window in screen pixels (window coordinates)
     Vector2D mViewCenterWorld;    // world point drawn at the centre of the window
     float mWorldUnitsPerPixel = 1.0f;  // 1:1 until the game sets a zoom
+
+    // What ToggleFullscreen needs to put the window back where it started. The title is a create()
+    // argument, so it has to be kept; the windowed size is captured when we go fullscreen, not at
+    // construction, so a resized window returns to the size it was when the player toggled.
+    std::string mTitle;
+    sf::Vector2u mWindowedSize;
+    bool mFullscreen = false;
+    unsigned int mFramerateLimit = 0;  // 0 = uncapped; re-applied after the window is recreated
 };
 
 }  // namespace ECSEngine
