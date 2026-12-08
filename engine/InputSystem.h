@@ -56,7 +56,6 @@ struct InputState {
     bool down = false;
     bool jump = false;
     bool dash = false;
-    bool shoot = false;
 };
 
 // Stand-in for an entity that has no collision component, so the rest of the system can read the
@@ -95,7 +94,7 @@ public:
             if (!entities.template HasComponent<MovementComponent>(id)) continue;
 
             auto& input = entities.template GetComponent<InputComponent>(id);
-            MovementComponent& movement = entities.template GetComponent<MovementComponent>(id);
+            auto& movement = entities.template GetComponent<MovementComponent>(id);
 
             const InputState state = ReadInput(input);
 
@@ -121,7 +120,7 @@ public:
                 // bleeds the speed off instead of stopping dead, which is what makes the movement
                 // feel like a ramp rather than a toggle. Air speed is capped lower than ground
                 // speed, so a jump covers less ground than the run that launched it.
-                const float maxSpeed = onGround ? movement.maxRunVelocity : movement.maxAirVelocity;
+                const float maxSpeed = onGround ? kMaxRunVelocity : kMaxAirVelocity;
                 if (state.left && !state.right) {
                     vx = std::max(vx - accel, -maxSpeed);
                 } else if (state.right && !state.left) {
@@ -134,7 +133,7 @@ public:
 
                 // Dash is edge triggered -- the key must go down this frame and not last frame --
                 // and rate limited so it can only fire once per kDashInterval frames.
-                const bool dashPressed = state.dash && !input.lastKeydown.test(DASH_BIND);
+                const bool dashPressed = state.dash && !ReadKeys(input.lastKeydown).dash;
                 if (dashPressed && input.lastDash >= kDashInterval) {
                     input.dashDir = vx < 0.0f ? -1.0f : 1.0f;
                     input.dashTimer = kDashFrames;
@@ -154,7 +153,7 @@ public:
             //   on the ground              -> a normal jump
             //   against a wall, airborne   -> a wall jump, up and away from that wall
             //   in the air, nothing there  -> no jump at all
-            const bool jumpPressed = state.jump && !input.lastKeydown.test(JUMP_BIND);
+            const bool jumpPressed = state.jump && !ReadKeys(input.lastKeydown).jump;
             if (jumpPressed && onGround) {
                 movement.velocity.y = -kJumpVelocity;
                 input.lastWallSide = 0;
@@ -190,7 +189,7 @@ public:
             // Jump-cut: letting go of jump while still rising kills most of the rise. This is what
             // turns one jump button into a range of jump heights -- a tap clears a tile, a hold
             // clears four.
-            const bool jumpReleased = !state.jump && input.lastKeydown.test(JUMP_BIND);
+            const bool jumpReleased = !state.jump && ReadKeys(input.lastKeydown).jump;
             if (jumpReleased && movement.velocity.y < 0) {
                 movement.velocity.y *= kJumpCutMultiplier;
             }
@@ -209,14 +208,24 @@ private:
         if (sounds.HasSound(name)) sounds.GetSound(name).play();
     }
 
+    // Two schemes are live at once so either hand works: WASD for movement, arrows also move, and
+    // jump and dash each sit on a letter and a nearby key. Holding a direction only needs one of its
+    // keys down, so W and Up are the same intent.
     static InputState ReadInput(const InputComponent& input) {
+        return ReadKeys(input.keydown);
+    }
+
+    // Same mapping, applied to last frame's bits. The jump and dash edges must be measured with the
+    // same combined predicate as this frame's state: with Space held, testing the raw Z bit on the
+    // previous frame would read "not pressed" every frame and the jump would re-fire continuously.
+    static InputState ReadKeys(const std::bitset<sf::Keyboard::ScancodeCount>& keys) {
         InputState s;
-        s.left  = input.keydown.test(LEFT_BIND);
-        s.right = input.keydown.test(RIGHT_BIND);
-        s.up    = input.keydown.test(UP_BIND);
-        s.down  = input.keydown.test(DOWN_BIND);
-        s.jump  = input.keydown.test(JUMP_BIND);
-        s.dash  = input.keydown.test(DASH_BIND);
+        s.left  = keys.test(Key::A) || keys.test(Key::Left);
+        s.right = keys.test(Key::D) || keys.test(Key::Right);
+        s.up    = keys.test(Key::W) || keys.test(Key::Up);
+        s.down  = keys.test(Key::S) || keys.test(Key::Down);
+        s.jump  = keys.test(Key::Space) || keys.test(Key::Z);
+        s.dash  = keys.test(Key::LShift) || keys.test(Key::C);
         return s;
     }
 

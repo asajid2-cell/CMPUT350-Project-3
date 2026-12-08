@@ -76,7 +76,8 @@ public:
 			    entities.template HasComponent<CollisionComponent>(id) &&
 			    !entities.template GetComponent<CollisionComponent>(id).onGround) {
 				const auto& input = entities.template GetComponent<InputComponent>(id);
-				if (input.keydown.test(Key::Down)) acceleration *= kFastFallMultiplier;
+				if (input.keydown.test(Key::Down) || input.keydown.test(Key::S))
+					acceleration *= kFastFallMultiplier;
 			}
 
 			// Wall contact while falling bleeds the fall off. Reading the flag from the previous
