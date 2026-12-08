@@ -7,6 +7,7 @@
 #include <string>
 #include <sstream>
 #include <regex>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 #include "CameraSystem.h"
@@ -43,9 +44,49 @@
 #include <SFML/Graphics/Color.hpp>
 #include <SFML/Graphics/Texture.hpp>
 
-// Where the asset folder lives at run time. Overridable with -path so the exe can be pointed at a
-// copy of assets from anywhere; the default matches the copy CMake makes next to the build.
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+// Where the asset folder lives at run time. An explicit -path wins; otherwise the folder is found
+// relative to the executable, because a double-clicked exe starts in its own directory and a bare
+// "assets" would then point at nothing.
 std::string gResourcePath = "assets";
+
+// Directory the running executable lives in, or an empty path if the platform will not say.
+// Windows asks the loader; Linux reads the /proc link to the running image.
+static std::filesystem::path ExecutableDir() {
+#ifdef _WIN32
+    char buffer[MAX_PATH];
+    const DWORD length = GetModuleFileNameA(nullptr, buffer, MAX_PATH);
+    if (length == 0 || length == MAX_PATH) return {};
+    return std::filesystem::path(buffer).parent_path();
+#elif defined(__linux__)
+    std::error_code ec;
+    const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (ec) return {};
+    return exe.parent_path();
+#else
+    return {};
+#endif
+}
+
+// Look for assets next to the exe, then up to three folders above it: a CMake build keeps the exe
+// in build/platformer/Debug while the asset copy sits in build/. Falls back to the working
+// directory so running from build/ still works.
+static std::string ResolveResourcePath() {
+    const std::filesystem::path exeDir = ExecutableDir();
+    if (!exeDir.empty()) {
+        std::filesystem::path candidate = exeDir;
+        for (int level = 0; level <= 3; ++level) {
+            std::error_code ec;
+            const std::filesystem::path assets = candidate / "assets";
+            if (std::filesystem::is_directory(assets, ec)) return assets.string();
+            candidate /= "..";
+        }
+    }
+    return "assets";
+}
 
 // Frames between star spawns, and how many stars stay alive at once.
 static constexpr int kSpawnInterval = 30;
@@ -248,6 +289,7 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
 }
 
 int main(int argc, char* argv[]) {
+    gResourcePath = ResolveResourcePath();
     if (argc >= 3 && argv[1] == std::string("-path")) {
         gResourcePath = argv[2];
     }
