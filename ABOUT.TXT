@@ -2,66 +2,78 @@ CMPUT 350 - Project 3
 Platformer
 ================
 
-The game
---------
-A small platformer on a component-based ECS engine. The player runs, jumps, wall jumps and
-dashes through a level built from two map files, collects stars for points, and works through two
-spike corridors. The first corridor is climbed by jumping between its walls; the second is wide
-enough that only the dash gets you across.
+Project Map
 
-The entry point is platformer/main.cpp. It builds the engine, creates the gameplay scene, loads the
-sky and world maps into that scene, creates the player, the HUD, the camera and the star spawner,
-adds the systems to the scene in order, adds the scene to the engine and calls engine.Run().
+The Game
+--------
+A small level-based platformer on a component-based ECS engine. The scene stack runs a menu, the
+gameplay level, a boss arena, and an end card. In the level the player runs, jumps, wall jumps and
+dashes through a world map, shoots zombies, collects flags, and has to reach a kill quota before the
+exit opens. Beating the level drops the player into a one-on-one fight with a nemesis that fights in
+the style the player just used.
+
+Scenes, in the order the player sees them:
+
+    MenuScene       the title card. ENTER, SPACE or a click starts the level.
+    Gameplay        the level. Five-minute clock, 45-kill quota, 5 flags. Reaching the exit with the
+                    quota met opens the boss arena.
+    PauseScene      stacked on top of any scene by ESC; the scene below keeps its state.
+    BossArena       the nemesis fight. Win or lose on the boss's health, then the end card.
+    EndScene        "YOU DIED" or the win card with the run's kills and flags; ENTER replays.
+
+The entry point is platformer/main.cpp. It builds the engine, hands it the menu scene (which knows
+how to build the gameplay scene, which knows how to build the boss arena, and so on - each scene's
+build function is the one that stacks the next), and calls engine.Run().
 
 Engine and scenes
 -----------------
 ECSEngine<Components...> is both the engine and the EngineView the systems talk to. It owns the
-engine-wide resources - the window plus the sound, sprite and shader managers - and the scene
-stack. A scene (ECSScene, in Scene.h) owns its own EntityManager, SystemManager and WindowManager,
-so two scenes never see each other's entities and each has its own camera.
+engine-wide resources - the window plus the sound, sprite and shader managers - and the scene stack.
+A scene (ECSScene, in Scene.h) owns its own EntityManager, SystemManager and WindowManager, so two
+scenes never see each other's entities and each has its own camera.
 
 EngineView is the per-frame API a system gets:
   - GetSoundManager, GetSpriteManager, GetShaderManager, GetWindowManager - engine resources;
   - GetScene - the scene currently running;
-  - MakeScene, AddScene, PopScene - the scene stack, so a system can stack a pause screen on top
-    of the game or end the scene it runs in.
+  - MakeScene, AddScene, PopScene - the scene stack, so a system can stack a pause screen on top of
+    the game or end the scene it runs in.
 
-A scene is created with MakeScene (which shares the engine's window) and added with AddScene.
-Scenes added during a frame join the stack at the start of the next frame.
+A scene is created with MakeScene (which shares the engine's window) and added with AddScene. Scenes
+added during a frame join the stack at the start of the next frame.
 
 The frame loop in ECSEngine::Run is:
 
-    ProcessEvents()        drain SFML events; key events are written into every InputComponent
-                           of the top scene
+    ProcessEvents()        drain SFML events; key events are written into every InputComponent of the
+                           top scene; a window resize re-locks the view to the new framebuffer size
     push new scenes        scenes added during the previous frame start running now
     clear()                clear the window
     DoOneFrame()           the top scene asks its SystemManager to run its systems in order;
-                           kSceneDone, or a PopScene call from a system, removes the top scene
-                           here, after the frame, never while the scene is still running
+                           kSceneDone, or a PopScene call from a system, removes the top scene here,
+                           after the frame, never while the scene is still running
     display()              the engine owns the final display call
 
-Only the top scene runs; the scenes underneath keep their state and resume when it pops.
-ProcessEvents only polls SFML and updates the input bitsets. Nothing else reads the window state,
-so the systems behave the same whether they are driven by the window or by a test loop.
+Only the top scene runs; the scenes underneath keep their state and resume when it pops. ProcessEvents
+only polls SFML and updates the input bitsets. Nothing else reads the window state, so the systems
+behave the same whether they are driven by the window or by a test loop.
 
 Managers
 --------
 EntityManager
-  - Every component type has its own dense array with its own ticketing (ComponentStorage), and
-    each entity keeps one ticket per component type in an std::array<std::vector<size_t>, K>.
-    Reading entity i's component is two lookups with no search; walking one component type walks
-    a single vector, so it has good locality.
-  - The component storages live in an std::tuple, one per registered component type. The
-    template helpers Pack/Contains/Idx deduce the tuple index at compile time, so a component is
-    found without a runtime lookup.
+  - Every component type has its own dense array with its own ticketing (ComponentStorage), and each
+    entity keeps one ticket per component type in an std::array<std::vector<size_t>, K>. Reading
+    entity i's component is two lookups with no search; walking one component type walks a single
+    vector, so it has good locality.
+  - The component storages live in an std::tuple, one per registered component type. The template
+    helpers Pack/Contains/Idx deduce the tuple index at compile time, so a component is found without
+    a runtime lookup.
   - Entities have their own storage, separate from the components. Removing an entity frees its
     component slots and pushes the ticket onto a free list, so entity ids are reused. The entity
     vector keeps its size, which means it has gaps: every pass checks IsValid before using an id.
 
 SoundManager
-  - Decoded buffers and one voice per registered name, in two unordered_maps. A name is decoded
-    once, and the map nodes do not move, so each sf::Sound keeps pointing at a buffer that is
-    alive for the manager's whole life.
+  - Decoded buffers and one voice per registered name, in two unordered_maps. A name is decoded once,
+    and the map nodes do not move, so each sf::Sound keeps pointing at a buffer that is alive for the
+    manager's whole life.
 
 SpriteManager
   - Owns one atlas texture. RegisterTexture copies the requested rectangle out of its source sheet
@@ -69,80 +81,116 @@ SpriteManager
     existing id instead of copying again. The atlas is packed as a shelf - left to right, then a new
     row - and grows taller when the rows run out. A SpriteID's rectangle never moves once placed,
     because packing only appends.
-  - The single atlas is what lets the sprite system draw every sprite with one vertex array: a
-    vertex array carries one texture, so all the sprites have to live in the same one.
+  - RegisterBlock packs a solid colour block straight into the atlas, so effects built from coloured
+    quads (particles, the nemesis's shots) need no sprite file.
+  - The single atlas is what lets the sprite system draw every sprite with one vertex array: a vertex
+    array carries one texture, so all the sprites have to live in the same one. The atlas texture is
+    uploaded with nearest-neighbour filtering, because the art is pixel art drawn at whole-number
+    scale and a linear filter would blur every edge.
   - Source sheets stay decoded in memory so a later registration from the same file does not decode
     it again.
+  - ReuploadTexture drops and re-creates the GL name after the window is recreated, because a new GL
+    context does not see the texture the old one uploaded; the pixels are still in the CPU image.
 
 ShaderManager
-  - Loads a fragment shader from a file and registers it under a name. GetShader returns the
-    shader or null; a sprite names its shader in SpriteComponent, and the sprite system applies it
-    to the batch. An unregistered name draws unshaded instead of failing.
+  - Loads a fragment shader from a file and registers it under a name. GetShader returns the shader
+    or null; a sprite names its shader in SpriteComponent, and the sprite system applies it to the
+    batch. An unregistered name draws unshaded instead of failing. The game ships hit_flash (a white
+    tint scaled by a per-entity strength), vignette (dims the screen edges for the sky bands) and
+    tint.
 
 WindowManager
-  - Owns the sf::RenderWindow and the world/screen mapping. The view is a world centre plus a
-    world scale in world units per pixel. WorldToWindow and WindowToWorld convert points and
-    rects both ways. The game runs at a scale of 1, so a conversion is just the camera offset.
+  - Owns the sf::RenderWindow and the world/screen mapping. The view is a world centre plus a world
+    scale in world units per pixel. WorldToWindow and WindowToWorld convert points and rects both
+    ways. The game runs at a scale of 1, so a conversion is just the camera offset.
   - Screen-space sprites skip the conversion, which is how the HUD stays in the corner.
+  - The frame-rate cap is held behind a shared_ptr, because every scene holds a copy of the manager
+    but they all drive one window; a plain member meant the gameplay scene's cap was invisible to the
+    engine's own copy. SyncViewToWindow re-locks the view to the window size on resize or recreation.
 
 SystemManager
   - One per scene. Owns the systems as unique_ptrs, runs them in insertion order every frame, and
-    stops the frame if one returns kExit. Systems are told apart from the engine: a system gets the
-    EngineView for shared resources and the SceneView for the entities it works on.
+    stops the frame if one returns kExit. A system gets the EngineView for shared resources and the
+    SceneView for the entities it works on.
 
-External APIs
--------------
-The engine wraps SFML and exposes only what the game needs.
-  - sf::RenderWindow (owned by WindowManager) is the window; sf::Texture is the atlas behind
-    SpriteManager and sf::VertexArray is how the sprite system draws it; sf::Shader is behind
-    ShaderManager; sf::Sound and sf::SoundBuffer are the voices behind SoundManager.
-  - The managers are the spec's: WindowManager converts between world and screen space,
-    EntityManager hands out entities and their components, SoundManager stores and plays the
-    registered sounds, SpriteManager packs the registered sprites into one atlas, and
-    ShaderManager loads fragment shaders by name.
-
-Components (12)
+Components (22)
 ---------------
-LocationComponent   the entity's top-left in world space; every other stored offset is relative to it
-MovementComponent   velocity, integrated by MovementSystem
-GravityComponent    acceleration plus two frame timers (gravity off during a dash, wall-slide sound cooldown)
-CollisionComponent  the local collision box, last frame's box, the four side flags, and the static/dynamic bit
-InputComponent      this frame's and last frame's key bitsets, plus the wall-jump and dash state
-SpriteComponent     sprite id, the draw rect relative to the location, world/screen space, the
-                    draw layer (which also sets the parallax speed) and an optional shader name
-CameraComponent     camera position, world units per pixel, and the exclusion/speed fields
-CameraFollower      the id of the entity the camera tracks
-CameraShake         frames left and the offset added to the camera
-ScoreComponent      the score, the ten digit texture ids and the three digit entity ids
-SpawnComponent      the owner entity, what to spawn, the star texture, and the spawn counters
-RespawnComponent    the spawn location kept on the player
+LocationComponent          the entity's top-left in world space; every other stored offset is relative to it
+MovementComponent          velocity, integrated by MovementSystem
+GravityComponent           acceleration plus the frame timers (gravity off during a dash, wall-slide sound cooldown)
+CollisionComponent         the local collision box, last frame's box, the four side flags, the static/dynamic bit and a tag (player, zombie, flag, exit, spike)
+SpriteComponent            sprite id, the draw rect relative to the location, world/screen space, the
+                           draw layer, the parallax factors (x and y) and an optional shader name
+SpawnComponent             the owner, what to spawn, the spawn counters, and the telegraph state (active, glowFrames)
+CameraComponent            camera position, world units per pixel, the dead-zone fractions, and the vertical
+                           follow bias and clamp
+CameraFollower             the id of the entity the camera tracks
+CameraShake                frames left and the offset added to the camera
+InputComponent             this frame's and last frame's key bitsets, plus the wall-jump and eight-way dash state
+TimedInputComponent        a scripted keyset plus a countdown, used to drive spawned walkers before they see the player
+ClickComponent             the last click position, the click flags, and the bullet sprite id
+ScoreComponent             the score, the ten digit texture ids and the three digit entity ids
+LivesComponent             lives left, the game-over bit, and the one digit that shows lives
+MovementAnimationComponent the left/right walk sequences and the standing frame, swapped on the sprite by the animation system
+HitFlashComponent          frames left and the current flash strength, read by the hit_flash shader
+ParticleComponent          the particle's remaining life, life at birth, and its base size
+ParticleStylesComponent    the blood / spark / dust sprite sets a scene's particles draw from, and their layer
+ProgressComponent          the kill quota, exit x, the five-minute clock, flag counts, and the win/lost/finished bits
+RespawnComponent           where the player reappears, and the grace frames left after a respawn
+PathFollowerComponent      the walker's A* route, the cell it is steering to, the jump/patrol bookkeeping
+NemesisComponent           the boss's phase machine, health, the profile-driven attack choice, the
+                           movement predictor, and its dodge/streak state
 
-Systems (in the order main.cpp adds them)
------------------------------------------
-CollisionLateSystem  copies each collider's world box before anything moves, so the previous
-                     frame's box is available. It runs first.
-InputSystem          turns the key bitset into intent: horizontal acceleration up to a cap, dash,
-                     jump, wall jump, jump-cut. It reads last frame's contact flags because this
-                     frame's are not decided until the collision system runs.
-GravitySystem        applies acceleration, with a different pull while rising, falling, wall
-                     sliding and fast falling. The disabled timer lets a dash skim without falling.
-MovementSystem       location += velocity.
-CollisionSystem      resolves every dynamic collider against every static one, then dynamic
-                     pairs, then collects stars. Details below.
-ScoreSystem          rewrites the three digit sprites from the score every frame.
-CameraSystem         the three-zone follow plus the shake offset.
-SpriteSystem         collects every sprite, converts each box to screen space (world sprites get
-                     the layer's parallax offset first; screen-space sprites skip the camera),
-                     sorts by (layer, shader), and emits one vertex array per run. Each quad is two
-                     triangles whose UVs point into the atlas, so the whole run is one draw call.
-SpawnSystem          counts the spawner down, creates stars with a random heading, and culls stars
-                     that are more than a screen from the camera.
+Systems (gameplay scene, in the order main.cpp adds them)
+---------------------------------------------------------
+CollisionLateSystem      copies each collider's world box before anything moves, so last frame's box
+                         is available. It runs first.
+AutoplaySystem           an in-app pilot, active only with the AUTOPLAY env var, that writes the
+                         player's own input bits. Used for headless test runs; inert otherwise.
+InputSystem              turns the key bitset into intent: horizontal acceleration up to a cap, the
+                         eight-way dash, jump, wall jump, jump-cut, and firing on a click. It reads last
+                         frame's contact flags because this frame's are not decided until the collision
+                         system runs.
+GravitySystem            applies acceleration, with a different pull while rising, falling, wall
+                         sliding and fast falling. The disabled timer lets a dash skim without falling.
+MovementSystem           location += velocity.
+MovementAnimationSystem  swaps the player's sprite through the walk cycle from the movement state.
+CollisionSystem          resolves every dynamic collider against every static one, then dynamic pairs,
+                         collects flags, applies spikes and zombie contact, and runs the respawn
+                         clear + grace window. Details below.
+ScoreSystem              rewrites the three digit sprites from the score every frame.
+CameraSystem             the three-zone follow, the vertical look-down bias and clamp, and the shake.
+HitFlashSystem           decays the hit-flash strength toward zero each frame.
+ProfileSystem            folds the player's run into a PlayerProfile (air time, jumpiness, standoff,
+                         mobility, dodge pattern) that the nemesis reads in the arena.
+ParticleSystem           ages every particle, shrinks it, and removes it when its life runs out.
+SpriteSystem             collects every sprite, converts each box to screen space (world sprites get the
+                         layer's parallax offset first; screen-space sprites skip the camera), sorts by
+                         (layer, shader), and emits one vertex array per run. Each quad is two triangles
+                         whose UVs point into the atlas, so a whole run is one draw call.
+SpawnSystem              counts each spawner down, keeps it dormant while the player is too close, drops
+                         zombies onto the map, and lights the spawn telegraph.
+SpawnIndicatorSystem     draws the blinking/solid light on an armed spawner from its telegraph state.
+EnemyMovementSystem      the walkers' pre-sight wander, driven by the spawner's timed input.
+AISystem                 decides when a zombie can see the player and starts chasing, using a tile
+                         matrix of the level's solid cells.
+PathfindingSystem        the walker brain. Once the player is in sight it asks A* for a route over the
+                         level's footing cells and drives the SAME InputSystem the player uses, so the
+                         zombie jumps and falls like everything else instead of floating. Details below.
+HudSystem                the score digits, lives digit, kill bar with weapon milestones, flag counter
+                         and the upgrade flash. Details below.
+GameRulesSystem          ticks the five-minute clock, watches the kill quota and flags, and reports a
+                         win or a loss to the scene that built it.
+PauseTriggerSystem       ESC stacks the pause scene on top of the current one.
+
+Boss arena systems, in order: CollisionLate, Input, Nemesis, Gravity, Movement, MovementAnimation,
+Collision, Camera, HitFlash, Particle, Sprite, NemesisHud, NemesisArena, PauseTrigger.
 
 Collision
 ---------
-Every collider stores its box in its own frame; the world box is that box plus the location. A
-move is resolved after it happens: the mover is tested against each static box and, when they
-overlap, pushed back out. The axis is chosen in this order:
+Every collider stores its box in its own frame; the world box is that box plus the location. A move is
+resolved after it happens: the mover is tested against each static box and, when they overlap, pushed
+back out. The axis is chosen in this order:
 
   - a zero overlap on one axis is a flush touch, so resolve on that axis;
   - otherwise the start-of-frame box (position minus velocity) says which face the mover came in
@@ -150,106 +198,189 @@ overlap, pushed back out. The axis is chosen in this order:
     instead of being pushed back down by the next tile seam;
   - a mover that was already inside on both axes falls back to the shallower penetration.
 
-Overlaps counts a shared edge as touching, which is what keeps a resting collider grounded rather
-than sinking and being pushed back out every frame. A block is stopped against the player and
-reflected with damping off a star. Two stars also trade velocity along the axis they were
-separated on, so they bounce instead of merging.
+Overlaps counts a shared edge as touching, which is what keeps a resting collider grounded rather than
+sinking and being pushed back out every frame.
 
-Gameplay and tuning
--------------------
+Contact consequences are tagged: a zombie contact or a spike costs the player a life; a flag is a
+safe point, so grabbing one also moves the player's respawn point to where they stood when they
+grabbed it (the player's own feet, not the floating flag tile, so a respawn lands on solid footing).
+A star or a bullet reflects off a static.
+
+Respawn safety
+--------------
+Losing a life removes every zombie within 260 units of the respawn point (so the player does not
+reappear into a crowd) and opens a 30-frame grace window (one second at the fixed 30 fps). While
+invulnFrames is above zero the player cannot lose another life - to a zombie or a spike - so a zombie
+sitting on the spawn point cannot chain-kill them the instant they reappear. The zombies cleared by
+the respawn are not counted as kills; only a shot from the player's own gun pays.
+
+Pathfinding
+-----------
+PathGrid is built from the world map: a cell is SOLID when a blocking tile is on it, STANDABLE when it
+is empty and there is solid footing below, and its hazards are marked separately so the empty cells
+directly above a spike bed are never treated as footing (which would otherwise route a walker onto the
+spikes). A* searches the footing cells and can step across a one-tile pit with a JUMP edge. The jump
+arc the planner simulates is built from a fixed air speed (kZombieAirSpeed), and every walker uses that
+same fixed air speed, so a jump the planner accepts is one the walker is guaranteed to complete - a
+randomised air speed is exactly what used to let zombies decide a jump was fine and then fall short
+into the pit. The brain then drives the normal InputSystem toward the next footing, pressing jump for
+one frame when the next cell is higher, so gravity, the arc and collision all come from the same code
+the player uses.
+
+Weapons and HUD
+---------------
+Kills are the progression currency. A WeaponLadder (engine/WeaponUpgrade.h) maps a kill count to a gun:
+
+    0+    Pellet gun       1 round
+    15+   Repeater         2-round burst, slight spread
+    30+   Machine pistol   3 rounds, wide spread, faster
+    45+   Assault rifle    2 rounds, tight spread, fastest and hardest-hitting (lands as the quota opens)
+
+Firing fans the burst's rounds around the aim angle by the gun's spread. The HUD never prints a gun
+name: the kill bar carries a tick at each upgrade threshold, the next rung drawn bright and passed
+rungs dim, so the next upgrade is a visible target; crossing a threshold pulses a gold sweep across the
+bar once. The flag counter sits top-left under the score digits, clear of the lives digit top-right.
+
+Parallax
+--------
+Four stacked background bands from a CC0 desert pack (sky, far, mid, near) tile sideways and each
+scrolls at its own x speed (0.0, 0.2, 0.5, 0.85), drawn biggest-to-smallest so the nearer band covers
+the lower part of the farther one. Vertically they are pinned: a sky band uses parallaxY = 0, so its
+horizon stays put while the camera follows the player's jumps instead of the whole sky sliding out of
+frame. The play plane is parity 1.0, so the ground moves exactly with the physics that keeps the player
+resting on it.
+
+Camera
+------
+The horizontal follow is three-zone: the middle band holds still, an outer tween band eases, and the
+outermost band follows directly, so the player never reaches the edge. The outer band is wide enough
+that the player sits toward the leading side of the screen, leaving room to see a zombie before it
+reaches them. Vertically the camera follows the player plus a look-down bias, clamped between a floor
+and a ceiling, so standing on a high platform keeps the platform below on screen rather than pushing
+the landing area off the bottom.
+
+Nemesis boss
+------------
+The profile the player generated during the level (ProfileSystem) is handed to the arena. The nemesis
+picks a favoured attack from it (an airborne, jumpy player is met with one attack; a stand-off,
+low-mobility player with another), predicts the player's movement, and reacts to a player who dodges
+the same way repeatedly. Its shots are solid blocks registered with RegisterBlock, drawn on the actor
+layer so they sit above the world.
+
+Gameplay tuning
+---------------
 The constants are at the top of InputSystem.h and GravitySystem.h.
 
-  - Run: accelerate to 15 units/frame on the ground and 8 in the air, so a jump does not carry as
-    far as the run that launched it.
+  - Run: accelerate to 15 units/frame on the ground and 8 in the air, so a jump does not carry as far
+    as the run that launched it.
   - Jump: -15 up, cut to 35% of the rise if the key is released, so a tap is a hop and a hold is a
-    full jump. The pull is 0.8x gravity while rising, 1.9x while falling, and 2.5x with Down held.
-  - Wall jump: pushes off the touched wall and up. It has to use a different wall than the last
-    one, or follow a landing, which stops a single wall being climbed by mashing.
+    full jump. Gravity is 0.8x while rising, 1.9x while falling, and 2.5x with down held.
+  - Dash: 8 frames at 50 units/frame along the direction held (any of eight), then a 30-frame (one
+    second) cooldown. The burst's leftover rise is zeroed at the end so the dash covers exactly its
+    burst. It is the only way across the wide spike corridor.
+  - Wall jump: pushes off the touched wall and up; it must use a different wall than the last one, or
+    follow a landing, which stops a single wall being climbed by mashing.
   - Wall slide: pushing into a wall while falling uses a 1.0 pull and plays the slide sound with a
     cooldown.
-  - Dash: 8 frames at 50 units/frame with gravity off, then a 30-frame (one second) cooldown. It
-    is the only way across the wide corridor.
-  - Camera: the middle 40% of the width holds still, 10-30% from the edge eases at 5%, and the
-    outer 10% follows directly. Y never moves.
-  - Stars: spawn every 30 frames at a fixed speed in a random direction, are worth one point,
-    bounce off statics with 72% damping, and are removed once they leave the screen.
-  - Score: three digits in the top-left, in screen space, from the tiles sheet.
-  - Screen shake: a hit kicks the camera opposite the motion, scaled by the speed into the hit,
-    and is edge-gated on last frame's contact flags so leaning on a wall does not shake forever.
 
 Resource lifetimes
 ------------------
 What a getter returns, and how long it stays valid.
 
-  - GetSound returns a reference owned by SoundManager. It stays valid until the manager is
-    destroyed, and registering more sounds does not move it. There is one voice per name, so two
-    overlapping plays of the same sound cut each other off.
-  - GetSprite returns a reference into the sprite vector. It is valid until the next
-    RegisterTexture, which can grow the vector. The SpriteID itself stays valid.
-  - GetTexture returns the atlas by reference. It is owned by SpriteManager and stays valid until
-    the manager is destroyed; RegisterTexture refreshes it in place, so a reference already handed
-    out stays valid.
-  - GetAtlasRect returns the atlas rectangle for an id. It never moves once assigned, and the
-    reference stays valid for the manager's life.
+  - GetSound returns a reference owned by SoundManager. It stays valid until the manager is destroyed,
+    and registering more sounds does not move it. There is one voice per name, so two overlapping plays
+    of the same sound cut each other off.
+  - GetSprite returns a reference into the sprite vector. It is valid until the next RegisterTexture,
+    which can grow the vector. The SpriteID itself stays valid.
+  - GetTexture returns the atlas by reference. It is owned by SpriteManager and stays valid until the
+    manager is destroyed; RegisterTexture refreshes it in place, so a reference already handed out
+    stays valid.
+  - GetAtlasRect returns the atlas rectangle for an id. It never moves once assigned, and the reference
+    stays valid for the manager's life.
   - GetShader returns a pointer into the shader map, or null. It stays valid until the manager is
     destroyed.
-  - GetComponent returns a reference into that component's dense array. Adding or removing an
-    entity or a component can move the array, so re-fetch after any structural change.
-  - GetComponentStorage returns the whole array for a component type. The storage lives as long
-    as the manager, but its elements follow the same rule.
+  - GetComponent returns a reference into that component's dense array. Adding or removing an entity or
+    a component can move the array, so re-fetch after any structural change.
   - The entity list is stable between structural changes but has gaps: always IsValid, and remove
     entities after the scan that found them, never during it.
-  - GetWindow returns the shared_ptr that WindowManager holds; the manager owns the window. Scenes
-    share that one window; each scene has its own WindowManager for the camera.
-  - A scene is owned by the engine's stack. A shared_ptr handed to AddScene is moved into the
-    stack, so the caller should not assume its own copy keeps the scene alive.
+  - GetWindow returns the shared_ptr that WindowManager holds; the manager owns the window. Scenes share
+    that one window; each scene has its own WindowManager for the camera.
+  - A scene is owned by the engine's stack. A shared_ptr handed to AddScene is moved into the stack, so
+    the caller should not assume its own copy keeps the scene alive.
 
 Map loading
 -----------
-Both map files use the same parser. The first line names a dictionary (1 = sprites only, 2 =
-sprites with collision boxes). Then one line per symbol gives the file, the source rect and, for
-dictionary 2, the collision box relative to the sprite. The "map origin ... tile ... size ..."
-line gives the origin and tile size, and the grid follows. Each cell becomes an entity with a
-sprite and, when the dictionary has boxes, a static collider. The spawner symbol S gets a
-SpawnComponent instead of a collider. Cells with a symbol not in the dictionary are empty.
+Both map files use the same parser. The first line names a dictionary (1 = sprites only, 2 = sprites
+with collision boxes). Then one line per symbol gives the file, the source rect and, for dictionary 2,
+the collision box relative to the sprite. The "map origin ... tile ... size ..." line gives the origin
+and tile size, and the grid follows. Each cell becomes an entity with a sprite and, when the dictionary
+has boxes, a static collider. The spawner symbol S gets a SpawnComponent instead of a collider. Cells
+with a symbol not in the dictionary are empty.
+
+The numeric fields of a dictionary line are read outside any assert. An assert is compiled out in a
+Release build (NDEBUG), and a read done inside it would vanish with it, leaving every rect 0x0 - the
+whole map then registers zero-size sprites and nothing draws. That is why a Debug-only build looked
+correct and a Release build (which is what the lab machines use) drew a blank screen; the parse is now
+unconditional.
 
 The asset folder defaults to "assets"; -path overrides it.
+
+Building and running
+--------------------
+From the repository root:
+
+    cmake -S . -B build
+    cmake --build build --config Debug
+
+On Windows the executable is build/platformer/Debug/platformer.exe; on Linux it is build/platformer.
+Run it from the repository root so the assets folder is found (or pass -path <assets dir>).
+
+On an offline Linux box (no network for FetchContent), pass -DPLATFORMER_USE_BUNDLED_SFML=ON to build
+against the bundled SFML under extern/; the Ubuntu 20.04 lab image with GCC 9.4 selects it
+automatically.
 
 Contributions
 -------------
 Project 2
 Ali Kumail Qazilbash
-  - The entity manager internals (component storage, tickets, packing), the sprite manager, the
-    window manager, the sprite system and the map parser.
-  - The first version of horizontal movement and collision, the star-collision fix, the spawner
-    sprite and the camera tween value.
+  - The entity manager internals (component storage, tickets, packing), the sprite manager, the window
+    manager, the sprite system and the map parser.
+  - The first version of horizontal movement and collision, the star-collision fix, the spawner sprite
+    and the camera tween value.
 
 Ahmed Sajid
   - Event processing and the input system, the collision system and its utilities, the gravity and
-    movement systems, the score system and the star spawner, the sound manager and sound names, the
-    wall jump and jump tuning, the star bounce, and the player, camera and HUD setup in main.
+    movement systems, the score system and the star spawner, the sound manager and sound names, the wall
+    jump and jump tuning, the star bounce, and the player, camera and HUD setup in main.
 
-Project 3 so far
+Project 3
 Ahmed Sajid
   - The scene refactor: Scene.h, the scene stack and the MakeScene/AddScene/PopScene API, and the
     systems taking (engine, scene) instead of the engine alone.
   - The atlas sprite manager, the ShaderManager, and the vertex-array sprite system with layers,
     parallax and per-sprite shaders.
+  - Four-band parallax sky, the vertical parallax factor, the camera look-down and clamp, the resize /
+    view sync and the shared frame-rate cap.
+  - The weapon ladder and its HUD ticks and upgrade flash, the eight-way dash, the flags counter
+    placement, the respawn clear and grace window, and the flag-as-checkpoint.
+  - The A* pathfinding with jump edges and the fixed air speed, the spawner telegraph, the particle
+    system, the hit flash, the lives / score / progress HUD, and the nemesis profile and boss arena.
+  - The Linux parity fix: the Release-build map-parse (assert) bug and the same class of bug in the
+    registry's const operator[].
 
 Use of AI
 ---------
-- DeepSeek 4.1 Flash was used as an automated review runner, run locally for static analysis over
-  the engine and the game code, and for a final pass to clean up any uneven or missing
-  documentation. It was used for code review, documentation and cleanup only.
-- Example: the review caught that the land sound was played inside the per-tile collision loop, so
-  a player standing across two floor tiles played it twice. Fix was to play it once per mover,
-  after every tile has been resolved.
-  Prompt: "review this project for bugs and issues, keeping in mind it has only been built on
-  Windows so far, and list each finding with evidence and a proposed fix"
-- Example: the review caught that a star that bounced out past the map edges was never removed, so
-  the entity list and the star-vs-star pass grew for the whole session. Fix was to remove a star
-  once it is more than one screen from the camera.
+- DeepSeek 4.1 Flash was used as an automated review runner, run locally for static analysis over the
+  engine and the game code, and for a final pass to clean up any uneven or missing documentation. It was
+  used for code review, documentation and cleanup only.
+- Example: the review caught that the land sound was played inside the per-tile collision loop, so a
+  player standing across two floor tiles played it twice. Fix was to play it once per mover, after every
+  tile has been resolved.
+  Prompt: "review this project for bugs and issues, keeping in mind it has only been built on Windows so
+  far, and list each finding with evidence and a proposed fix"
+- Example: the review caught that a star that bounced out past the map edges was never removed, so the
+  entity list and the star-vs-star pass grew for the whole session. Fix was to remove a star once it is
+  more than one screen from the camera.
 - Reflection: The model was helpful at spotting wrong assumptions and edge cases just by reading the
-  code, especially ones we had not caught in testing. It was also convenient for the final
-  documentation pass. We still needed to check the findings ourselves and understand the resulting
-  implementation.
+  code, especially ones we had not caught in testing. It was also convenient for the final documentation
+  pass. We still needed to check the findings ourselves and understand the resulting implementation.
