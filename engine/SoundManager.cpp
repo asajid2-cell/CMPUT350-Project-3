@@ -27,6 +27,11 @@ sf::Sound& SoundManager::GetSound(const std::string& soundName) {
 }
 
 
+void SoundManager::DirectPlay(const std::string& soundName) {
+    GetSound(soundName).play();
+}
+
+
 void SoundManager::Play(const std::string& soundName) {
     (mSoundPool[mSoundPoolIndex] = GetSound(soundName))->play();
     mSoundPoolIndex = (mSoundPoolIndex + 1) % POOL_SIZE;

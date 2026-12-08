@@ -10,7 +10,7 @@
 #include <system_error>
 #include <unordered_map>
 #include <vector>
-
+#include "DialogueComponent.h"
 #include "AISystem.h"
 #include "AnimationComponent.h"
 #include "CameraSystem.h"
@@ -136,7 +136,7 @@ const sf::Color kSkyColour(180, 132, 0);
         ECSEngine::LivesComponent,                                                              \
         ECSEngine::MovementAnimationComponent, ECSEngine::ClickComponent, ECSEngine::FromSpawnComponent, \
         ECSEngine::TimedInputComponent, ECSEngine::HitFlashComponent,                           \
-        ECSEngine::ParticleComponent, ECSEngine::ParticleStylesComponent
+        ECSEngine::ParticleComponent, ECSEngine::ParticleStylesComponent, ECSEngine::DialogueComponent
 using Engine = ECSEngine::ECSEngine<COMPONENTS>;
 
 // Given an NxM map of tiles. A TileMatrix is an NxM matrix of bits. Where a given matrix entry is 1 if its corresponding tile has a collision component
@@ -398,6 +398,26 @@ int main(int argc, char* argv[]) {
     Engine engine(1024, 768, "Test Engine");
     engine.SetClearColour(kSkyColour);
 
+     // Needed for dialogue
+     const std::string playerSoundsPath = gResourcePath + "/playerSounds";
+     const std::string killSoundsPath = playerSoundsPath + "/Kill";
+     const std::string killedSoundsPath = playerSoundsPath + "/Killed";
+     const std::string spawnedSoundsPath = playerSoundsPath + "/Spawned";
+
+     auto GetLines = [](const std::string& path, ECSEngine::SoundManager& sounds) -> std::array<std::string,3> {
+         std::array<std::string,3> indicies = {"1", "2", "3"};
+         for (std::string& i : indicies) {
+             i = path + "/" + i + ".mp3";
+             sounds.RegisterSound(i, i);
+         }
+         return indicies;
+     };
+
+     auto killLines = GetLines(killSoundsPath, engine.GetSoundManager());;
+     auto deathLines = GetLines(killedSoundsPath, engine.GetSoundManager());;
+     auto spawnLines = GetLines(spawnedSoundsPath, engine.GetSoundManager());;
+
+
     // Load sounds. From the editor's own sfx set: a jump for leaving the ground, a footstep for
     // landing, the gem chime for a collected star, the error blip for a wall slide, and a higher
     // jump for the dash.
@@ -411,6 +431,7 @@ int main(int argc, char* argv[]) {
         sounds.RegisterSound(gResourcePath + "/playerSounds/gun.mp3", ECSEngine::SoundName::kGunShot);
         sounds.RegisterSound(gResourcePath + "/playerSounds/bullet_impact.mp3", ECSEngine::SoundName::kImpact);
         sounds.RegisterSound(gResourcePath + "/bullet_hit_body.mp3", ECSEngine::SoundName::kBodyHit);
+
     }
 
     // Shaders. tint.frag is the manager's smoke test (a plain multiply) and is not applied to
@@ -486,6 +507,8 @@ int main(int argc, char* argv[]) {
         playerClick.wasClicked = false;
         playerClick.bulletID = engine.GetSpriteManager().RegisterTexture(gResourcePath + "/bullet.png", {{0.0f,0.0f}, 5.0f,5.0f});
 
+        ECSEngine::DialogueComponent playerDialogue(deathLines,spawnLines,killLines);
+
         entityManager.AddComponent<ECSEngine::MovementAnimationComponent>(player, playerAnimations);
         entityManager.AddComponent<ECSEngine::LocationComponent>(player, playerLoc);
         entityManager.AddComponent<ECSEngine::MovementComponent>(player, playerMove);
@@ -496,6 +519,7 @@ int main(int argc, char* argv[]) {
         entityManager.AddComponent<ECSEngine::CameraShake>(player, playerShake);
         entityManager.AddComponent<ECSEngine::RespawnComponent>(player, playerSpawn);
         entityManager.AddComponent<ECSEngine::ClickComponent>(player, playerClick);
+        entityManager.AddComponent<ECSEngine::DialogueComponent>(player, playerDialogue);
 
         // Off by default; the collision system starts it when a hit takes a life.
         ECSEngine::HitFlashComponent playerFlash{};
