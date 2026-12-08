@@ -3,6 +3,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "Entity.h"
 #include "MathUtil.h"
 #include "SpriteManager.h"
 
@@ -15,9 +16,16 @@ public:
     EntityID entityID;       // the entity this spawner is attached to
     std::string spawnType;   // what to create; "star" in this game
     SpriteID spawnTextureID; // texture the spawned entity is drawn with
+
     int timeToNextSpawn;     // frames until the next spawn
     int timeBetweenSpawns;   // frames between spawns
     int totalSpawns;         // spawns left; -1 means forever
 };
+
+class FromSpawnComponent{ // assigned to all entitities that came from a spawner
+    public:
+    EntityID spawnerID; // ID of the spawner.
+};
+
 
 }  // namespace ECSEngine

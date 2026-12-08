@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -15,6 +17,9 @@ namespace ECSEngine {
 // Index into the sprite vector. An id stays valid as long as the manager lives; a sprite is never
 // unregistered.
 using SpriteID = size_t;
+
+// A sentinel for "no sprite", used by components that hold an optional sprite.
+constexpr SpriteID INVALID_SPRITE{std::numeric_limits<size_t>::max()};
 
 // Owns the game's sprites, packed into ONE atlas texture.
 //

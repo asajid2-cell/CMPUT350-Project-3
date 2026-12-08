@@ -6,6 +6,8 @@
 
 #include "CameraComponent.h"
 #include "CollisionComponent.h"
+#include "Entity.h"
+#include "EntityManager.h"
 #include "InputComponent.h"
 #include "LocationComponent.h"
 #include "MathUtil.h"
@@ -21,6 +23,7 @@
 #include <SFML/Graphics.hpp>
 #include <SFML/Window.hpp>
 #include <SFML/Window/Event.hpp>
+#include <SFML/Window/Mouse.hpp>
 
 namespace ECSEngine {
 
@@ -144,6 +147,10 @@ template <typename... Components>
 bool ECSEngine<Components...>::ProcessEvents() {
     auto window = mWindowManager.GetWindow();
 
+    auto IsBoundToKeyboard = [](const Entity& e, EntityManager<Components...>& manager) -> bool {
+        return manager.template GetComponent<InputComponent>(e.GetID()).BoundToKeyBoard;
+    };
+
     while (const std::optional event = window->pollEvent()) {
         if (event->is<sf::Event::Closed>()) {
             mExit = true;
@@ -156,7 +163,10 @@ bool ECSEngine<Components...>::ProcessEvents() {
                 // .template is required here: EntityManager<Components...> is a dependent type, so
                 // the compiler cannot know HasComponent names a template until it is instantiated.
                 // MSVC lets this slide, GCC does not.
-                if (entities.template HasComponent<InputComponent>(e.GetID()))
+                // Only an input component bound to the keyboard hears a physical key; a menu screen
+                // can leave its input unbound so the gameplay scene does not react underneath it.
+                if (entities.template HasComponent<InputComponent>(e.GetID()) &&
+                    IsBoundToKeyboard(e, entities))
                     entities.template GetComponent<InputComponent>(e.GetID()).keydown.set(scan);
             }
         } else if (const auto* released = event->getIf<sf::Event::KeyReleased>()) {
@@ -164,8 +174,32 @@ bool ECSEngine<Components...>::ProcessEvents() {
             auto& entities = mScenes.back()->GetEntityManager();
             const size_t scan = static_cast<size_t>(released->scancode);
             for (const Entity& e : entities) {
-                if (entities.template HasComponent<InputComponent>(e.GetID()))
+                if (entities.template HasComponent<InputComponent>(e.GetID()) &&
+                    IsBoundToKeyboard(e, entities))
                     entities.template GetComponent<InputComponent>(e.GetID()).keydown.reset(scan);
+            }
+        } else if (const auto* mousePressed = event->getIf<sf::Event::MouseButtonPressed>()) {
+            if (mousePressed->button == sf::Mouse::Button::Left) {
+                if (mScenes.empty()) continue;
+                auto& entities = mScenes.back()->GetEntityManager();
+                for (const Entity& e : entities) {
+                    if (entities.template HasComponent<ClickComponent>(e.GetID())) {
+                        ClickComponent& click = entities.template GetComponent<ClickComponent>(e.GetID());
+                        click.isClicked = true;
+                        click.mPosition = {static_cast<float>(mousePressed->position.x),
+                                           static_cast<float>(mousePressed->position.y)};
+                    }
+                }
+            }
+        } else if (const auto* mouseReleased = event->getIf<sf::Event::MouseButtonReleased>()) {
+            if (mouseReleased->button == sf::Mouse::Button::Left) {
+                if (mScenes.empty()) continue;
+                auto& entities = mScenes.back()->GetEntityManager();
+                for (const Entity& e : entities) {
+                    if (entities.template HasComponent<ClickComponent>(e.GetID())) {
+                        entities.template GetComponent<ClickComponent>(e.GetID()).isClicked = false;
+                    }
+                }
             }
         }
     }
