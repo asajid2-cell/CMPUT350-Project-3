@@ -46,6 +46,7 @@ inline std::mt19937& zombieRng() {
 // storage while we are iterating it.
 template <typename... Components>
 class SpawnSystem : public System<Components...> {
+    EntityID playerID{std::numeric_limits<size_t>::max()};
 public:
     const std::string& GetName() const override {
         static std::string name("SpawnSystem");
@@ -53,6 +54,19 @@ public:
     }
 
     tSystemReturn Run(EngineView<Components...>* engine, SceneView<Components...>* scene) override {
+
+        if (playerID == std::numeric_limits<size_t>::max()) {
+            auto& entities = scene->GetEntityManager();
+            for (const auto& entity :entities) {
+                if (entities.template HasComponent<CollisionComponent>(entity.GetID()) &&
+                   entities.template GetComponent<CollisionComponent>(entity.GetID()).mTag == CollisionComponent::CollisionTag::PLAYER) {
+                    playerID = entity.GetID();
+                    break;
+                }
+            }
+        }
+
+
         auto& entities = scene->GetEntityManager();
 
         struct PendingSpawn {
@@ -62,6 +76,8 @@ public:
             EntityID spawnerID;
         };
         std::vector<PendingSpawn> pending;
+        assert(playerID != std::numeric_limits<size_t>::max());
+        const auto& playerLoc = entities.template GetComponent<LocationComponent>(playerID).loc;
 
         for (const Entity& entity : entities) {
             const EntityID id = entity.GetID();
@@ -71,6 +87,8 @@ public:
 
             auto& spawner = entities.template GetComponent<SpawnComponent>(id);
             const auto& loc = entities.template GetComponent<LocationComponent>(id);
+
+            if (playerLoc.Distance(loc.loc) > 500.0f) continue;
 
             if (spawner.totalSpawns == 0) continue;  // exhausted
 

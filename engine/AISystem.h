@@ -37,6 +37,13 @@ class AISystem : public System<Components...> {
         // FIXME: this is hardcoded based on the fact that the origin for the map is (0,0)
     }
 
+    bool SafeToFall(const TileLoc& tileLoc) const {
+        assert(!(*collisionTiles)(tileLoc.y, tileLoc.x));
+        for (size_t i = 0 ; i < collisionTiles->rowCount ; ++i) {
+            if ((*collisionTiles)(tileLoc.y, i)) return true;
+        } return false;
+    }
+
     const EntityID playerID; // system needs a handle to the players entity
 
 public:
