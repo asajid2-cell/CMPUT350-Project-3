@@ -24,9 +24,9 @@
 #include "ScoreComponent.h"
 #include "SoundManager.h"
 #include "SoundNames.h"
-#include "SpawnComponent.h"
 #include "ParticleComponent.h"
 #include "ParticleSystem.h"
+#include "ProgressComponent.h"
 
 namespace ECSEngine {
 
@@ -76,6 +76,7 @@ public:
         ResolveHazards(entities, effects);
         ResolvePlayerZombie(engine, entities, effects);
         ResolveDynamicPairs(entities, effects);
+        CollectFlags(entities, effects);
         CullFallen(scene, entities);
         FlushEffects(entities, effects);
 
@@ -195,14 +196,61 @@ private:
             const EntityID id = entity.GetID();
             if (!entities.IsValid(id)) continue;
             if (!entities.template HasComponent<CollisionComponent>(id)) continue;
-            if (entities.template HasComponent<InputComponent>(id)) continue;  // never the player
             if (!entities.template HasComponent<LocationComponent>(id)) continue;
             if (entities.template GetComponent<CollisionComponent>(id).staticEntity) continue;
+            // Never the player. Zombies carry an InputComponent too, so the PLAYER tag is the test.
+            if (entities.template GetComponent<CollisionComponent>(id).mTag ==
+                CollisionComponent::CollisionTag::PLAYER) continue;
 
             if (entities.template GetComponent<LocationComponent>(id).loc.y > fallLimit)
                 gone.push_back(id);
         }
         for (EntityID id : gone) KillSpawned(entities, id);
+    }
+
+    // Optional pickups: any flag the player is touching is collected -- it counts toward the run's
+    // flag total, sparks, and is removed. Flags never block movement, so this only reads overlap.
+    static void CollectFlags(EntityManager<Components...>& entities,
+                             std::vector<PendingEffect>& effects) {
+        constexpr EntityID kNone = std::numeric_limits<EntityID>::max();
+        EntityID playerID = kNone;
+        EntityID progressID = kNone;
+        for (const Entity& e : entities) {
+            const EntityID id = e.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (entities.template HasComponent<CollisionComponent>(id) &&
+                entities.template GetComponent<CollisionComponent>(id).mTag ==
+                    CollisionComponent::PLAYER)
+                playerID = id;
+            if (entities.template HasComponent<ProgressComponent>(id)) progressID = id;
+        }
+        if (playerID == kNone) return;
+
+        const Rect playerBox = CollisionUtil::WorldBox(
+            entities.template GetComponent<CollisionComponent>(playerID),
+            entities.template GetComponent<LocationComponent>(playerID));
+
+        std::vector<EntityID> taken;
+        for (const Entity& e : entities) {
+            const EntityID id = e.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (!entities.template HasComponent<CollisionComponent>(id)) continue;
+            if (!entities.template HasComponent<LocationComponent>(id)) continue;
+            if (entities.template GetComponent<CollisionComponent>(id).mTag !=
+                CollisionComponent::FLAG) continue;
+
+            const Rect flagBox = CollisionUtil::WorldBox(
+                entities.template GetComponent<CollisionComponent>(id),
+                entities.template GetComponent<LocationComponent>(id));
+            if (CollisionUtil::Overlaps(playerBox, flagBox)) taken.push_back(id);
+        }
+
+        for (const EntityID id : taken) {
+            Emit(effects, Effect::Spark, CentreOf(entities, id));
+            if (progressID != kNone)
+                ++entities.template GetComponent<ProgressComponent>(progressID).flagsCollected;
+            entities.RemoveEntity(id);
+        }
     }
 
     // Add the points for a kill to the score holder, if there is one.
@@ -334,18 +382,12 @@ private:
                 lives.digitTextureID[lives.lives];
     }
 
-    // Free the spawner's slot if the entity came from one that counts down, then remove it. An
-    // unlimited spawner (-1) is left alone: incrementing it would reach 0, which reads as exhausted.
+    // Remove a spawned actor. Its spawner's budget is spent for good: a kill does not hand the spot
+    // another spawn, so the quota cannot be farmed from one place (the proximity gate plus the
+    // budget is what forces a traverse). The id may already be dead -- a shot can queue the same
+    // zombie twice -- so the removal is guarded.
     static void KillSpawned(EntityManager<Components...>& entities, EntityID id) {
         if (!entities.IsValid(id)) return;
-        if (entities.template HasComponent<FromSpawnComponent>(id)) {
-            const auto& fromSpawn = entities.template GetComponent<FromSpawnComponent>(id);
-            if (entities.IsValid(fromSpawn.spawnerID) &&
-                entities.template HasComponent<SpawnComponent>(fromSpawn.spawnerID)) {
-                auto& spawner = entities.template GetComponent<SpawnComponent>(fromSpawn.spawnerID);
-                if (spawner.totalSpawns > 0) spawner.totalSpawns++;
-            }
-        }
         entities.RemoveEntity(id);
     }
 

@@ -27,8 +27,6 @@ namespace ECSEngine {
 // A spawned zombie: 32 units across, worth one point, thrown at a fixed speed in a random direction.
 
 
-constexpr size_t kSpawnLimit{5};
-
 // Spawned actors draw in front of the level tiles but behind the HUD. The library keeps the layer
 // number here rather than depending on the game's own constants, so it has to sit above every
 // background layer the game uses (the game's near sky is 2, its world 3) and below the HUD.
@@ -59,9 +57,25 @@ public:
             Point2D at;
             SpriteID textureID;
             Point2D velocity;
-            EntityID spawnerID;
         };
         std::vector<PendingSpawn> pending;
+
+        // Where the player is, so a proximity-gated spawner knows whether it is in range. Found
+        // once per frame from the collider tagged PLAYER -- zombies also carry an InputComponent,
+        // so the tag is the only thing that tells the two apart.
+        Point2D playerPos{0.0f, 0.0f};
+        bool havePlayer = false;
+        for (const Entity& entity : entities) {
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (!entities.template HasComponent<CollisionComponent>(id)) continue;
+            if (entities.template GetComponent<CollisionComponent>(id).mTag !=
+                CollisionComponent::CollisionTag::PLAYER) continue;
+            if (!entities.template HasComponent<LocationComponent>(id)) continue;
+            playerPos = entities.template GetComponent<LocationComponent>(id).loc;
+            havePlayer = true;
+            break;
+        }
 
         for (const Entity& entity : entities) {
             const EntityID id = entity.GetID();
@@ -74,6 +88,13 @@ public:
 
             if (spawner.totalSpawns == 0) continue;  // exhausted
 
+            // A gated spawner stays dormant until the player is within its radius. The timer does not
+            // advance while dormant, so it still owes its full first interval when the player
+            // arrives rather than firing the instant they enter range.
+            if (spawner.activeRadius > 0.0f && havePlayer &&
+                loc.loc.Distance(playerPos) > spawner.activeRadius)
+                continue;
+
             if (++spawner.timeToNextSpawn >= spawner.timeBetweenSpawns) {
                 spawner.timeToNextSpawn = 0;
                 if (spawner.totalSpawns > 0) --spawner.totalSpawns;  // -1 means unlimited
@@ -83,7 +104,7 @@ public:
                 constexpr auto speed = 2.0f;
                 pending.push_back({{loc.loc.x, loc.loc.y},
                                    spawner.spawnTextureID,
-                                   {std::cos(theta) * speed, std::sin(theta) * speed}, id});
+                                   {std::cos(theta) * speed, std::sin(theta) * speed}});
             }
         }
 
@@ -114,8 +135,6 @@ public:
             zombieInput.entity = zombie;
             zombieInput.BoundToKeyBoard = false;
 
-            FromSpawnComponent zombieOrigin{spawn.spawnerID};
-
             TimedInputComponent timedInput;
             timedInput.keydown.set(static_cast<size_t>(zombieMove.velocity.x < 0 ? sf::Keyboard::Scancode::Left : sf::Keyboard::Scancode::Right));
             timedInput.timer = 20;
@@ -127,22 +146,21 @@ public:
             entities.template AddComponent<CollisionComponent>(zombie, zombieCollision);
             entities.template AddComponent<GravityComponent>(zombie, playerGravity);
             entities.template AddComponent<InputComponent>(zombie, zombieInput);
-            entities.template AddComponent<FromSpawnComponent>(zombie,zombieOrigin);
             entities.template AddComponent<TimedInputComponent>(zombie, timedInput);
         }
 
-        CullStars(scene, entities);
+        CullDistant(scene, entities);
 
         return kContinue;
     }
 
 private:
-    // A zombie lives until it is collected or leaves the field. Without this, a zombie that bounces out
-    // past the map edges is never removed, so the entity list and the O(n^2) zombie-vs-zombie pass grow
-    // for the whole session. "Left the field" is measured from the camera: once a zombie is more than a
-    // full screen away it cannot be seen, so dropping it costs nothing.
-    static void CullStars(SceneView<Components...>* scene,
-                          EntityManager<Components...>& entities) {
+    // A zombie lives until it is shot or leaves the field. Without this, a zombie that walks out
+    // past the map edges is never removed, so the entity list and the O(n^2) zombie-vs-zombie pass
+    // grow for the whole session. "Left the field" is measured from the camera: once a zombie is
+    // more than a full screen away it cannot be seen, so dropping it costs nothing.
+    static void CullDistant(SceneView<Components...>* scene,
+                            EntityManager<Components...>& entities) {
         const auto& window = scene->GetWindowManager();
         const Point2D centre = window.GetWorldCenter();
         const float scale = window.GetWorldScale();
@@ -155,9 +173,12 @@ private:
             const EntityID id = entity.GetID();
             if (!entities.IsValid(id)) continue;
             if (!entities.template HasComponent<CollisionComponent>(id)) continue;
-            if (entities.template HasComponent<InputComponent>(id)) continue;  // the player
             if (!entities.template HasComponent<MovementComponent>(id)) continue;
             if (entities.template GetComponent<CollisionComponent>(id).staticEntity) continue;
+            // Never cull the player. Zombies carry an InputComponent too, so the PLAYER tag is what
+            // marks it -- an InputComponent test would exempt every zombie and cull nothing.
+            if (entities.template GetComponent<CollisionComponent>(id).mTag ==
+                CollisionComponent::CollisionTag::PLAYER) continue;
             if (!entities.template HasComponent<LocationComponent>(id)) continue;
 
             const Point2D loc = entities.template GetComponent<LocationComponent>(id).loc;

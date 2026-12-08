@@ -32,7 +32,10 @@
 #include "InputSystem.h"
 #include "LivesComponent.h"
 #include "LocationComponent.h"
+#include "EndSceneSystem.h"
+#include "HudSystem.h"
 #include "MenuSceneSystem.h"
+#include "ProgressComponent.h"
 #include "ParticleComponent.h"
 #include "ParticleSystem.h"
 #include "PauseSystem.h"
@@ -95,8 +98,12 @@ static std::string ResolveResourcePath() {
     return "assets";
 }
 
-// Frames between star spawns, and how many stars stay alive at once.
+// Frames between zombie spawns from one spawner.
 static constexpr int kSpawnInterval = 30;
+
+// How close the player must be for a spawner to run. Roughly one screen wide, so a cluster feeds
+// the fight you are in and nothing spawns in the parts of the level you have left behind.
+static constexpr float kSpawnerRadius = 700.0f;
 
 // Where the player starts. The floor is row 10 of world.map (y = 640) and the player is one tile
 // tall, so spawning at y = 576 puts it one tile clear of the ground.
@@ -139,9 +146,10 @@ const sf::Color kSkyColour(180, 132, 0);
         ECSEngine::CameraFollower, ECSEngine::InputComponent, ECSEngine::GravityComponent,     \
         ECSEngine::CameraShake, ECSEngine::ScoreComponent, ECSEngine::RespawnComponent,        \
         ECSEngine::LivesComponent,                                                              \
-        ECSEngine::MovementAnimationComponent, ECSEngine::ClickComponent, ECSEngine::FromSpawnComponent, \
+        ECSEngine::MovementAnimationComponent, ECSEngine::ClickComponent,                     \
         ECSEngine::TimedInputComponent, ECSEngine::HitFlashComponent,                           \
-        ECSEngine::ParticleComponent, ECSEngine::ParticleStylesComponent
+        ECSEngine::ParticleComponent, ECSEngine::ParticleStylesComponent,                       \
+        ECSEngine::ProgressComponent
 using Engine = ECSEngine::ECSEngine<COMPONENTS>;
 
 // Loads one .map file into the engine. A dictionary of 1 is sprites only (the sky layer); 2 adds a
@@ -268,7 +276,11 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
                 spawner.spawnType = "zombie";
                 spawner.timeToNextSpawn = 0;  // first zombie after a full interval, not immediately
                 spawner.timeBetweenSpawns = kSpawnInterval;
-                spawner.totalSpawns = 5;  // keep spawning for the whole session
+                // A lifetime handful per spot, and only while the player is close. Standing in one
+                // place spends its few spawns and then has nothing more to give, so the quota can
+                // only be filled by moving forward through the level.
+                spawner.totalSpawns = 6;
+                spawner.activeRadius = kSpawnerRadius;
 
                 entityManager.template AddComponent<ECSEngine::SpawnComponent>(id, spawner);
                 entityManager.template AddComponent<ECSEngine::LocationComponent>(id, loc);
@@ -281,10 +293,12 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
             if (hasBounds) {
                 const auto& info = c[symbol].bounds;
                 ECSEngine::CollisionComponent collision{};
-                collision.staticEntity = true;
-                // The x sheet is the spike bed. It is still solid (the movement code resolves against
-                // it), but anything that touches it dies instead of resting on it.
+                // Flags and the exit are triggers, not walls: they never block movement, they only
+                // need a box the collision pass can overlap against. Everything else is solid.
+                collision.staticEntity = (symbol != 'F' && symbol != 'E');
                 collision.hazard = (symbol == 'x');
+                if (symbol == 'F') collision.mTag = ECSEngine::CollisionComponent::FLAG;
+                if (symbol == 'E') collision.mTag = ECSEngine::CollisionComponent::EXIT;
                 collision.collisionBox = {info->offset, info->width, info->height};
                 entityManager.template AddComponent<ECSEngine::CollisionComponent>(id, collision);
             }
@@ -316,6 +330,12 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildPause(Engine& engi
 static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildMenu(Engine& engine,
                                                                   const sf::Font& font,
                                                                   const sf::Font& bigFont);
+
+// Builds the win/lose card from a finished run's snapshot. Its "play again" builds a fresh gameplay
+// scene, so it needs BuildGameplay -- the two are mutually recursive.
+static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildEnd(
+    Engine& engine, const ECSEngine::EndSceneSystem<COMPONENTS>::Result& result,
+    const sf::Font& font, const sf::Font& bigFont);
 
 int main(int argc, char* argv[]) {
     gResourcePath = ResolveResourcePath();
@@ -508,6 +528,29 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
         entityManager.AddComponent<ECSEngine::LivesComponent>(livesHolder, livesComponent);
     }
 
+    // Run rules: the kill quota, the clock, and the exit. The flag total and the exit's world x are
+    // read off what the map actually placed, so tuning the map tuning the run.
+    {
+        ECSEngine::ProgressComponent progress{};
+        int flags = 0;
+        for (const ECSEngine::Entity& e : entityManager) {
+            const ECSEngine::EntityID id = e.GetID();
+            if (!entityManager.IsValid(id)) continue;
+            if (!entityManager.HasComponent<ECSEngine::CollisionComponent>(id)) continue;
+            const auto& col = entityManager.GetComponent<ECSEngine::CollisionComponent>(id);
+            if (col.mTag == ECSEngine::CollisionComponent::FLAG) ++flags;
+            // The exit marker's world x is the finish line: the run wins when the player reaches it
+            // with the quota full. Reading it off the map means moving the E tile moves the goal.
+            if (col.mTag == ECSEngine::CollisionComponent::EXIT &&
+                entityManager.HasComponent<ECSEngine::LocationComponent>(id))
+                progress.exitX = entityManager.GetComponent<ECSEngine::LocationComponent>(id).loc.x;
+        }
+        progress.flagsTotal = flags;
+
+        const ECSEngine::EntityID progressHolder = entityManager.CreateEntity("progress");
+        entityManager.AddComponent<ECSEngine::ProgressComponent>(progressHolder, progress);
+    }
+
     // Setup the effect palettes. These are the only "art" the particles need: a handful of solid
     // colour blocks generated into the atlas, and a splatter picks from them at random. Blood is a
     // dark red ramp, sparks a hot orange, dust a cold grey.
@@ -557,6 +600,29 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
     sm.AddSystem(std::make_unique<ECSEngine::SpriteSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpawnSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::EnemyMovementSystem<COMPONENTS>>());
+    // Draws the quota bar, timer and flag count over the scene.
+    sm.AddSystem(std::make_unique<ECSEngine::HudSystem<COMPONENTS>>(font));
+    // Decides win/lose and, on an end, pushes the end card with a snapshot of the run.
+    sm.AddSystem(std::make_unique<ECSEngine::GameRulesSystem<COMPONENTS>>(
+        [&font, &bigFont](ECSEngine::EngineView<COMPONENTS>* view,
+                          const ECSEngine::ProgressComponent& progress) {
+            const int kills = [&] {
+                auto& em = view->GetScene()->GetEntityManager();
+                for (const auto& e : em)
+                    if (em.IsValid(e.GetID()) && em.template HasComponent<ECSEngine::ScoreComponent>(e.GetID()))
+                        return em.template GetComponent<ECSEngine::ScoreComponent>(e.GetID()).score;
+                return 0;
+            }();
+            ECSEngine::EndSceneSystem<COMPONENTS>::Result result;
+            result.won = progress.won;
+            result.kills = kills;
+            result.quota = progress.killQuota;
+            result.flags = progress.flagsCollected;
+            result.flagsTotal = progress.flagsTotal;
+            result.secondsUsed = progress.secondsTotal - progress.secondsLeft;
+            view->AddScene(BuildEnd(*static_cast<Engine*>(view), result, font, bigFont));
+            view->PopScene();
+        }));
     // Watches Escape and pushes the pause scene over this one. Added last so the frame that paused
     // still finished resolving the game before the pause screen goes up. The builder captures the
     // fonts by reference; they outlive every scene.
@@ -576,6 +642,19 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildPause(Engine& engi
     auto& pm = pause->GetSystemManager();
     pm.AddSystem(std::make_unique<ECSEngine::PauseSceneSystem<COMPONENTS>>(font, bigFont));
     return pause;
+}
+
+static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildEnd(
+    Engine& engine, const ECSEngine::EndSceneSystem<COMPONENTS>::Result& result,
+    const sf::Font& font, const sf::Font& bigFont) {
+    std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> end = engine.MakeScene();
+    end->GetSystemManager().AddSystem(std::make_unique<ECSEngine::EndSceneSystem<COMPONENTS>>(
+        result, font, bigFont,
+        [&font, &bigFont](ECSEngine::EngineView<COMPONENTS>* view)
+            -> std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> {
+            return BuildGameplay(static_cast<Engine&>(*view), font, bigFont);
+        }));
+    return end;
 }
 
 static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildMenu(Engine& engine,

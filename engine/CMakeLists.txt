@@ -42,6 +42,7 @@ set(ECS_COMPONENT_FILES
     AnimationComponent.h
     HitFlashComponent.h
     ParticleComponent.h
+    ProgressComponent.h
 )
 
 set(ECS_SYSTEM_FILES
@@ -60,6 +61,8 @@ set(ECS_SYSTEM_FILES
     ParticleSystem.h
     MenuSceneSystem.h
     PauseSystem.h
+    EndSceneSystem.h
+    HudSystem.h
 )
 
 set(ECS_MANAGER_FILES

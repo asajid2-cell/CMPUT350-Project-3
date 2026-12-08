@@ -34,6 +34,8 @@ struct CollisionComponent {
         PLAYER,
         ZOMBIE,
         BULLET,
+        FLAG,       // an optional pickup; touching it collects it
+        EXIT,       // the level's goal marker; the run rules read its position
         UNSPECIFIED,
     };
 
