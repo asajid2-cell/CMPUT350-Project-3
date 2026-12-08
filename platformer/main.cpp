@@ -32,6 +32,8 @@
 #include "InputSystem.h"
 #include "LivesComponent.h"
 #include "LocationComponent.h"
+#include "ParticleComponent.h"
+#include "ParticleSystem.h"
 #include "MathUtil.h"
 #include "MovementSystem.h"
 #include "ScoreComponent.h"
@@ -135,7 +137,8 @@ const sf::Color kSkyColour(180, 132, 0);
         ECSEngine::CameraShake, ECSEngine::ScoreComponent, ECSEngine::RespawnComponent,        \
         ECSEngine::LivesComponent,                                                              \
         ECSEngine::MovementAnimationComponent, ECSEngine::ClickComponent, ECSEngine::FromSpawnComponent, \
-        ECSEngine::TimedInputComponent, ECSEngine::HitFlashComponent
+        ECSEngine::TimedInputComponent, ECSEngine::HitFlashComponent,                           \
+        ECSEngine::ParticleComponent, ECSEngine::ParticleStylesComponent
 using Engine = ECSEngine::ECSEngine<COMPONENTS>;
 
 // Loads one .map file into the engine. A dictionary of 1 is sprites only (the sky layer); 2 adds a
@@ -466,6 +469,23 @@ int main(int argc, char* argv[]) {
         entityManager.AddComponent<ECSEngine::LivesComponent>(livesHolder, livesComponent);
     }
 
+    // Setup the effect palettes. These are the only "art" the particles need: a handful of solid
+    // colour blocks generated into the atlas, and a splatter picks from them at random. Blood is a
+    // dark red ramp, sparks a hot orange, dust a cold grey.
+    {
+        ECSEngine::ParticleStylesComponent styles{};
+        styles.layer = kLayerPlayer;  // in front of the level, behind the HUD
+        styles.blood = ECSEngine::Particles::MakeBlockPalette(
+            spriteManager, 5, {{150, 20, 20}, {180, 30, 30}, {110, 12, 18}, {200, 60, 50}});
+        styles.spark = ECSEngine::Particles::MakeBlockPalette(
+            spriteManager, 3, {{255, 220, 120}, {255, 180, 60}, {255, 245, 200}});
+        styles.dust = ECSEngine::Particles::MakeBlockPalette(
+            spriteManager, 4, {{150, 140, 120}, {120, 110, 95}, {175, 165, 145}});
+
+        const ECSEngine::EntityID stylesHolder = entityManager.CreateEntity("particle-styles");
+        entityManager.AddComponent<ECSEngine::ParticleStylesComponent>(stylesHolder, styles);
+    }
+
     // Setup Camera. One camera entity, pinned to the player, with a fixed y from the map.
     {
         const ECSEngine::EntityID camera = entityManager.CreateEntity("camera");
@@ -493,6 +513,8 @@ int main(int argc, char* argv[]) {
     sm.AddSystem(std::make_unique<ECSEngine::ScoreSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::CameraSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::HitFlashSystem<COMPONENTS>>());
+    // Ages the particles CollisionSystem spawned this frame, and shrinks them, before they draw.
+    sm.AddSystem(std::make_unique<ECSEngine::ParticleSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpriteSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpawnSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::EnemyMovementSystem<COMPONENTS>>());

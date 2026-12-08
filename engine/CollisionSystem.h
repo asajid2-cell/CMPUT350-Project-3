@@ -25,6 +25,8 @@
 #include "SoundManager.h"
 #include "SoundNames.h"
 #include "SpawnComponent.h"
+#include "ParticleComponent.h"
+#include "ParticleSystem.h"
 
 namespace ECSEngine {
 
@@ -66,11 +68,16 @@ public:
     tSystemReturn Run(EngineView<Components...>* engine, SceneView<Components...>* scene) override {
         auto& entities = scene->GetEntityManager();
 
-        ResolveStatics(engine, entities);
-        ResolveHazards(entities);
-        ResolvePlayerZombie(engine, entities);
-        ResolveDynamicPairs(entities);
+        // Splatters are queued by every pass below and created once the walks are done, because a
+        // particle is a new entity and creating one mid-walk invalidates the iterator.
+        std::vector<PendingEffect> effects;
+
+        ResolveStatics(engine, entities, effects);
+        ResolveHazards(entities, effects);
+        ResolvePlayerZombie(engine, entities, effects);
+        ResolveDynamicPairs(entities, effects);
         CullFallen(scene, entities);
+        FlushEffects(entities, effects);
 
         return kContinue;
     }
@@ -83,9 +90,68 @@ private:
         if (sounds.HasSound(name)) sounds.GetSound(name).play();
     }
 
+    // Find the entity holding the effect palettes, if the game set one up. Null when the game has no
+    // particles, in which case every emitter below is a no-op and the systems still run.
+    static ParticleStylesComponent* FindStyles(EntityManager<Components...>& entities) {
+        for (const Entity& entity : entities) {
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (entities.template HasComponent<ParticleStylesComponent>(id))
+                return &entities.template GetComponent<ParticleStylesComponent>(id);
+        }
+        return nullptr;
+    }
+
+    // Emit one splatter at a world point. Every caller runs inside a walk of the entity list, and
+    // Spray creates entities, so the call is deferred to after the frame's walks -- this just records
+    // the request. `kind` picks which palette the styles component contributes.
+    enum class Effect { Blood, Spark, Dust };
+    struct PendingEffect { Effect kind; Point2D at; };
+
+    static void Emit(std::vector<PendingEffect>& pending, Effect kind, const Point2D& at) {
+        pending.push_back({kind, at});
+    }
+
+    // Emit at the centre of a collider's world box, which is where a splatter should read from.
+    static Point2D CentreOf(EntityManager<Components...>& entities, EntityID id) {
+        const Rect box = CollisionUtil::WorldBox(
+            entities.template GetComponent<CollisionComponent>(id),
+            entities.template GetComponent<LocationComponent>(id));
+        return box.center();
+    }
+
+    // Turn the queued splatters into particles. Safe here: no walk is live.
+    static void FlushEffects(EntityManager<Components...>& entities,
+                             const std::vector<PendingEffect>& pending) {
+        if (pending.empty()) return;
+        ParticleStylesComponent* styles = FindStyles(entities);
+        if (styles == nullptr) return;
+
+        for (const PendingEffect& effect : pending) {
+            const std::vector<size_t>* palette = nullptr;
+            float speedLow = 2.0f, speedHigh = 5.0f, upBias = 0.0f, baseSize = 5.0f;
+            int count = 12, life = 24;
+            switch (effect.kind) {
+                case Effect::Blood:
+                    palette = &styles->blood; speedLow = 1.5f; speedHigh = 4.5f; upBias = 2.0f;
+                    baseSize = 5.0f; count = 14; life = 26; break;
+                case Effect::Spark:
+                    palette = &styles->spark; speedLow = 3.0f; speedHigh = 7.0f; upBias = 1.0f;
+                    baseSize = 3.0f; count = 8; life = 14; break;
+                case Effect::Dust:
+                    palette = &styles->dust; speedLow = 0.5f; speedHigh = 2.0f; upBias = 1.5f;
+                    baseSize = 4.0f; count = 8; life = 18; break;
+            }
+            if (palette->empty()) continue;
+            Particles::Spray(entities, *palette, effect.at, count, speedLow, speedHigh, upBias, life,
+                             baseSize, styles->layer);
+        }
+    }
+
     // Push every dynamic collider out of every static one, then set its contact flags.
     static void ResolveStatics(EngineView<Components...>* engine,
-                               EntityManager<Components...>& entities) {
+                               EntityManager<Components...>& entities,
+                               std::vector<PendingEffect>& effects) {
         for (const Entity& moverEntity : entities) {
             const EntityID moverID = moverEntity.GetID();
             if (!entities.IsValid(moverID)) continue;
@@ -102,10 +168,10 @@ private:
             switch(mover.mTag) {
                 case CollisionComponent::CollisionTag::PLAYER:
                 case CollisionComponent::CollisionTag::ZOMBIE:
-                    ResolveHumanStaticCollision(moverID,entities, engine);
+                    ResolveHumanStaticCollision(moverID,entities, engine, effects);
                     break;
                 case CollisionComponent::CollisionTag::BULLET:
-                    ResolveBulletStaticCollision(moverID, entities);
+                    ResolveBulletStaticCollision(moverID, entities, effects);
                     break;
                 case CollisionComponent::CollisionTag::UNSPECIFIED:
                     break;
@@ -153,7 +219,8 @@ private:
     // Anything that touches a hazard tile (the spike bed) dies. The player pays a life and respawns;
     // a zombie is simply removed. Bullets are ignored so a shot that lands on the spikes does not
     // score. This runs after ResolveStatics, so the contact flags are already settled.
-    static void ResolveHazards(EntityManager<Components...>& entities) {
+    static void ResolveHazards(EntityManager<Components...>& entities,
+                               std::vector<PendingEffect>& effects) {
         // Collect first, then act: removing an entity while iterating the sparse set would invalidate
         // the walk.
         std::vector<EntityID> killedZombies;
@@ -194,9 +261,25 @@ private:
             }
         }
 
-        for (const EntityID zombie : killedZombies) KillSpawned(entities, zombie);
+        for (const EntityID zombie : killedZombies) {
+            Emit(effects, Effect::Blood, CentreOf(entities, zombie));
+            KillSpawned(entities, zombie);
+        }
 
-        if (playerHit) LoseLife(entities);
+        if (playerHit) {
+            // A splatter marks where the player got caught before being sent back to spawn.
+            for (const Entity& entity : entities) {
+                const EntityID id = entity.GetID();
+                if (!entities.IsValid(id)) continue;
+                if (entities.template HasComponent<CollisionComponent>(id) &&
+                    entities.template GetComponent<CollisionComponent>(id).mTag ==
+                        CollisionComponent::PLAYER) {
+                    Emit(effects, Effect::Blood, CentreOf(entities, id));
+                    break;
+                }
+            }
+            LoseLife(entities);
+        }
     }
 
     // Take one life and put the player back at its respawn point, stopped. At zero lives the player
@@ -270,7 +353,8 @@ private:
     // RespawnComponent and the zombie is removed, so one contact costs exactly one life instead of
     // draining every life in the same frame while the two boxes stay overlapped.
     static void ResolvePlayerZombie(EngineView<Components...>* engine,
-                                    EntityManager<Components...>& entities) {
+                                    EntityManager<Components...>& entities,
+                                    std::vector<PendingEffect>& effects) {
         constexpr EntityID kNone = std::numeric_limits<EntityID>::max();
 
         // Find the player and the lives holder once, outside the pair loop. The lives holder also
@@ -316,6 +400,9 @@ private:
 
         // Contact costs exactly one life and removes the zombie, so the two boxes cannot keep draining
         // lives frame after frame. LoseLife does the respawn, the game-over freeze and the HUD digit.
+        // The splatter is emitted where the player stood, since the hit is on the player, not the
+        // zombie that vanishes.
+        Emit(effects, Effect::Blood, CentreOf(entities, playerID));
         KillSpawned(entities, hitZombie);
         LoseLife(entities);
 
@@ -326,7 +413,8 @@ private:
     // so this is an elastic swap: they push apart along the line between their centres and trade
     // velocity along that line. Bouncing off each other is more interesting to watch than passing
     // through, and it keeps the field from collapsing into a pile.
-    static void ResolveDynamicPairs(EntityManager<Components...>& entities) {
+    static void ResolveDynamicPairs(EntityManager<Components...>& entities,
+                                    std::vector<PendingEffect>& effects) {
         std::vector<EntityID> bouncers;
         std::vector<EntityID> RemoveQueue;
 
@@ -377,7 +465,10 @@ private:
                         // A clean kill is the only way to score: the shot and the zombie both go,
                         // and the kill is worth kScorePoints. Either may already be queued (a shot
                         // can touch two zombies in one frame), so KillSpawned ignores a dead id.
+                        // The splatter goes where the zombie was.
                         AwardKill(entities);
+                        Emit(effects, Effect::Blood,
+                             CentreOf(entities, aTag == CollisionComponent::ZOMBIE ? aID : bID));
                         RemoveQueue.push_back(aTag == CollisionComponent::ZOMBIE ? aID : bID);
                         RemoveQueue.push_back(aTag == CollisionComponent::BULLET ? aID : bID);
                         continue;
@@ -429,7 +520,9 @@ private:
         shake.offset = {-hitVelocity.x * kShakePerSpeed, -hitVelocity.y * kShakePerSpeed};
     }
 
-    static void ResolveBulletStaticCollision(const EntityID& bulletID, EntityManager<Components...>& entities) {
+    static void ResolveBulletStaticCollision(const EntityID& bulletID,
+                                             EntityManager<Components...>& entities,
+                                             std::vector<PendingEffect>& effects) {
         const LocationComponent& bulletLoc = entities.template GetComponent<LocationComponent>(bulletID);
         const CollisionComponent& bulletCol = entities.template GetComponent<CollisionComponent>(bulletID);
         
@@ -450,6 +543,8 @@ private:
                 const auto& staticCollisionBox = CollisionUtil::WorldBox(staticCol, staticLoc);
 
                 if (CollisionUtil::Overlaps(bulletCollisionBox, staticCollisionBox)) {
+                    // Spark where the shot struck, then the shot is gone.
+                    Emit(effects, Effect::Spark, CentreOf(entities, bulletID));
                     entities.RemoveEntity(bulletID);
                     return;
                 }
@@ -458,7 +553,7 @@ private:
     }
 
 
-    static void ResolveHumanStaticCollision(const EntityID& moverID, EntityManager<Components...>& entities, EngineView<Components...>* engine) {
+    static void ResolveHumanStaticCollision(const EntityID& moverID, EntityManager<Components...>& entities, EngineView<Components...>* engine, std::vector<PendingEffect>& effects) {
 
         auto& mover = entities.template GetComponent<CollisionComponent>(moverID);
         if (mover.staticEntity) return;
@@ -604,7 +699,12 @@ private:
             // Landing is an edge: off the ground last frame and on it now. Played once per mover,
             // after every tile is considered -- inside the tile loop it fires again for each floor
             // tile the player overlaps. Only the player lands audibly; a settling star does not.
-            if (isPlayer && !wasOnGround && mover.onGround) Play(engine, SoundName::kLand);
+            if (isPlayer && !wasOnGround && mover.onGround) {
+                Play(engine, SoundName::kLand);
+                // A small dust puff under the feet. Emitted at the player's box centre; the burst's
+                // upward bias puts most of it just above the floor.
+                Emit(effects, Effect::Dust, CentreOf(entities, moverID));
+            }
     }
 };
 

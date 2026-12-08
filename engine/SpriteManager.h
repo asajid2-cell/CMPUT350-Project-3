@@ -50,6 +50,12 @@ public:
     // copying it again.
     [[nodiscard]] SpriteID RegisterTexture(const std::string& texturePath, const Rect& sourceRect);
 
+    // Packs a solid colour block straight into the atlas and returns its id. Effects are built from
+    // these instead of art: a splatter is a handful of blocks picking random colours, so it needs no
+    // sprite file. Same key-and-reuse rule as RegisterTexture; a zero-alpha block is transparent and
+    // a particle that uses it is simply invisible that frame.
+    [[nodiscard]] SpriteID RegisterBlock(int width, int height, const sf::Color& colour);
+
     // The sprite for this id. Its texture is the atlas and its texture rect is the region this id
     // was packed into, so it can be positioned and drawn exactly as before.
     sf::Sprite& GetSprite(SpriteID id);

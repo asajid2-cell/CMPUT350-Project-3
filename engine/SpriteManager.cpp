@@ -79,6 +79,45 @@ SpriteID SpriteManager::RegisterTexture(const std::string& texturePath, const Re
     return id;
 }
 
+SpriteID SpriteManager::RegisterBlock(int width, int height, const sf::Color& colour) {
+    assert(width > 0 && height > 0 && "SpriteManager::RegisterBlock got an empty size");
+
+    // A generated block is identified by its size and its colour, so asking for the same one twice
+    // returns the slot already packed. "block:" can never collide with a file key, which starts with
+    // the path.
+    const std::string key = "block:" + std::to_string(width) + "x" + std::to_string(height) + "|" +
+                            std::to_string(colour.r) + "," + std::to_string(colour.g) + "," +
+                            std::to_string(colour.b) + "," + std::to_string(colour.a);
+    const auto packed = mPacked.find(key);
+    if (packed != mPacked.end()) return packed->second;
+
+    const sf::IntRect slot = Reserve(width, height);
+    // One source pixel of the colour, blitted across the slot. Building a full-size image per block
+    // would work too, but a single pixel stretched by the quad is the same picture for a fraction of
+    // the atlas work.
+    sf::Image pixel({1u, 1u}, colour);
+    const sf::Vector2u dest(static_cast<unsigned>(slot.position.x),
+                            static_cast<unsigned>(slot.position.y));
+    const sf::IntRect from({0, 0}, {1, 1});
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const bool copied = mAtlasImage.copy(pixel, {dest.x + static_cast<unsigned>(x),
+                                                         dest.y + static_cast<unsigned>(y)},
+                                                 from);
+            assert(copied && "SpriteManager::RegisterBlock could not stamp its pixel");
+            (void)copied;
+        }
+    }
+
+    mSprites.emplace_back(mTexture, slot);
+    mAtlasRects.push_back(slot);
+
+    const SpriteID id = mSprites.size() - 1;
+    mPacked.emplace(key, id);
+    mTextureDirty = true;
+    return id;
+}
+
 sf::Sprite& SpriteManager::GetSprite(SpriteID id) {
     SyncTexture();
     assert(id < mSprites.size() && "SpriteManager::GetSprite: id was never registered");
