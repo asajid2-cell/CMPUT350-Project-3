@@ -37,10 +37,13 @@ struct GravityComponent {
     int wallSlideTimer = 0;  // frames left before the wall-slide sound may play again
 };
 
-// Where the entity should reappear after it dies. Kept on the player; the respawn mechanic is not
-// used by this game yet.
+// Where the entity should reappear after it dies, and a short grace window after a respawn. While
+// invulnFrames is above zero the player cannot lose another life, so a zombie sitting on the respawn
+// point cannot chain-kill them the instant they reappear. The code that resolves contact ticks this
+// down; the respawn sets it.
 struct RespawnComponent {
     Point2D loc;
+    int invulnFrames = 0;
 };
 
 }  // namespace ECSEngine

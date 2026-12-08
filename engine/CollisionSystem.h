@@ -48,6 +48,16 @@ const float kStarRestSpeed = 0.35f;
 // to read, short enough not to smear over the respawn.
 const int kHitFlashFrames = 10;
 
+// Grace window after a respawn, in frames. One second at 30 fps: just long enough to get moving
+// before anything can hurt the player again, so a zombie that wandered onto the respawn spot cannot
+// chain-kill them the instant they reappear.
+const int kRespawnInvulnFrames = 30;
+
+// Zombies within this distance of the respawn point are removed when the player respawns, so they
+// reappear into a cleared platform rather than a crowd. A little wider than one tile so a zombie
+// standing just where the player lands is cleared too.
+const float kRespawnClearRadius = 260.0f;
+
 // Runs after movement, so every box is already at its new position. Three passes:
 //
 //   1. statics  -- every dynamic collider against every static collider; the moving one is pushed
@@ -73,6 +83,15 @@ public:
         // Splatters are queued by every pass below and created once the walks are done, because a
         // particle is a new entity and creating one mid-walk invalidates the iterator.
         std::vector<PendingEffect> effects;
+
+        // Count down the post-respawn grace window before any damage is resolved this frame.
+        for (const Entity& entity : entities) {
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (!entities.template HasComponent<RespawnComponent>(id)) continue;
+            auto& respawn = entities.template GetComponent<RespawnComponent>(id);
+            if (respawn.invulnFrames > 0) --respawn.invulnFrames;
+        }
 
         ResolveStatics(engine, entities, effects);
         ResolveHazards(entities, effects);
@@ -332,6 +351,15 @@ private:
             Emit(effects, Effect::Spark, CentreOf(entities, id));
             if (progressID != kNone)
                 ++entities.template GetComponent<ProgressComponent>(progressID).flagsCollected;
+            // A flag is also a safe point: grabbing it makes the spot you grabbed it from your respawn
+            // point, exactly like a checkpoint. Using the player's own position (not the flag tile,
+            // which floats above the platform) means a respawn lands on solid footing where you
+            // actually stood, not in mid-air.
+            if (entities.template HasComponent<RespawnComponent>(playerID) &&
+                entities.template HasComponent<LocationComponent>(playerID)) {
+                entities.template GetComponent<RespawnComponent>(playerID).loc =
+                    entities.template GetComponent<LocationComponent>(playerID).loc;
+            }
             entities.RemoveEntity(id);
         }
     }
@@ -368,6 +396,12 @@ private:
             const bool isPlayer = col.mTag == CollisionComponent::PLAYER;
             const bool isZombie = col.mTag == CollisionComponent::ZOMBIE;
             if (!isPlayer && !isZombie) continue;  // bullets pass through spikes
+
+            // Still in the post-respawn grace window: the player cannot be hurt by spikes either, so
+            // a respawn next to the spike bed is not a second death.
+            if (isPlayer && entities.template HasComponent<RespawnComponent>(id) &&
+                entities.template GetComponent<RespawnComponent>(id).invulnFrames > 0)
+                continue;
 
             const Rect body = CollisionUtil::WorldBox(
                 col, entities.template GetComponent<LocationComponent>(id));
@@ -448,6 +482,32 @@ private:
                 entities.template GetComponent<RespawnComponent>(playerID).loc;
         if (entities.template HasComponent<MovementComponent>(playerID))
             entities.template GetComponent<MovementComponent>(playerID).velocity = {0.0f, 0.0f};
+
+        // Clear the platform the player is reappearing on and open a grace window, so respawning
+        // beside a zombie is not an instant second death. The zombies removed here are not counted as
+        // kills; a wipe from the player's own gun is the only thing that pays.
+        if (entities.template HasComponent<RespawnComponent>(playerID)) {
+            const Point2D spawn =
+                entities.template GetComponent<RespawnComponent>(playerID).loc;
+            entities.template GetComponent<RespawnComponent>(playerID).invulnFrames =
+                kRespawnInvulnFrames;
+
+            std::vector<EntityID> cleared;
+            for (const Entity& entity : entities) {
+                const EntityID id = entity.GetID();
+                if (!entities.IsValid(id)) continue;
+                if (!entities.template HasComponent<CollisionComponent>(id)) continue;
+                const auto& col = entities.template GetComponent<CollisionComponent>(id);
+                if (col.mTag != CollisionComponent::CollisionTag::ZOMBIE) continue;
+                if (!entities.template HasComponent<LocationComponent>(id)) continue;
+                const Point2D body = entities.template GetComponent<LocationComponent>(id).loc;
+                if ((body.x - spawn.x) * (body.x - spawn.x) +
+                        (body.y - spawn.y) * (body.y - spawn.y) <=
+                    kRespawnClearRadius * kRespawnClearRadius)
+                    cleared.push_back(id);
+            }
+            for (const EntityID id : cleared) KillSpawned(entities, id);
+        }
 
         if (lives.lives <= 0) {
             lives.lives = 0;
@@ -557,6 +617,12 @@ private:
         const Rect playerBox = CollisionUtil::WorldBox(
             entities.template GetComponent<CollisionComponent>(playerID),
             entities.template GetComponent<LocationComponent>(playerID));
+
+        // Post-respawn grace window: contact does nothing, so the player cannot be chain-killed while
+        // they get their bearings back at the spawn point.
+        if (entities.template HasComponent<RespawnComponent>(playerID) &&
+            entities.template GetComponent<RespawnComponent>(playerID).invulnFrames > 0)
+            return;
 
         EntityID hitZombie = kNone;
         for (const Entity& entity : entities) {

@@ -27,6 +27,13 @@ public:
     // the kill quota; filling it means walking to the next cluster. This is what makes the quota
     // require a full traverse.
     float activeRadius = 0.0f;
+
+    // Telegraph state, read by SpawnIndicatorSystem to light up the spot the player is about to be
+    // attacked from, so a spawn is never a total surprise.
+    //   active      - the spawner was in range and counting this frame (so its light can blink)
+    //   glowFrames  - frames left of the solid "just spawned" glow after it fired
+    bool active = false;
+    int glowFrames = 0;
 };
 
 
