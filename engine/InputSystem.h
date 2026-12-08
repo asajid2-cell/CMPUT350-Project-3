@@ -4,6 +4,7 @@
 #include "SystemManager.h"
 
 #include <algorithm>
+#include <vector>
 
 #include "CollisionComponent.h"
 #include "ECSEngine.h"
@@ -72,12 +73,25 @@ public:
     tSystemReturn Run(EngineView<Components...>* engine, SceneView<Components...>* scene) override {
         auto& entities = scene->GetEntityManager();
 
+        // A click turns into a bullet, and CreateEntity appends to the entity vector. Doing that
+        // inside the walk below invalidates the iterator the walk is holding, which is the "vector
+        // iterators incompatible" assert -- it only fires when the append happens to reallocate, so
+        // it looked random. Collect the clickers first, fire after the walk.
+        std::vector<EntityID> clicked;
+        for (const Entity& entity : entities) {
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (!entities.template HasComponent<InputComponent>(id)) continue;
+            if (!entities.template HasComponent<MovementComponent>(id)) continue;
+            if (entities.template HasComponent<ClickComponent>(id)) clicked.push_back(id);
+        }
+        for (const EntityID id : clicked) HandleClick(id, engine, scene);
+
         for (const Entity& entity : entities) {
             const EntityID id = entity.GetID();
             if (!entities.IsValid(id)) continue;                        // skip the gaps removals leave
             if (!entities.template HasComponent<InputComponent>(id)) continue;
             if (!entities.template HasComponent<MovementComponent>(id)) continue;
-            HandleClick(id, engine, scene);
 
             auto& input = entities.template GetComponent<InputComponent>(id);
             auto& movement = entities.template GetComponent<MovementComponent>(id);
