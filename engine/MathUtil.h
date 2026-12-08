@@ -58,6 +58,9 @@ struct Point2D {
         return {x / f, y / f};
     }
     float operator*(const Point2D& other) const { return (x * other.x) + (y * other.y); }
+
+    Point2D operator/(const Point2D& other) const { return {(x / other.x) ,(y / other.y)}; }
+
     float Dot(Point2D b) const { return (*this) * b; }
     float Cross(Point2D b) const {  // spec lists the member form, so the static forwards here
         return (x * b.y) - (y * b.x);

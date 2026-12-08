@@ -55,6 +55,7 @@ struct InputState {
     bool down = false;
     bool jump = false;
     bool dash = false;
+    bool shoot = false;
 };
 
 // Stand-in for an entity that has no collision component, so the rest of the system can read the
@@ -80,7 +81,7 @@ public:
             HandleClick(id, engine, scene);
 
             auto& input = entities.template GetComponent<InputComponent>(id);
-            auto& movement = entities.template GetComponent<MovementComponent>(id);
+            MovementComponent& movement = entities.template GetComponent<MovementComponent>(id);
 
             const InputState state = ReadInput(input);
 
@@ -106,7 +107,7 @@ public:
                 // bleeds the speed off instead of stopping dead, which is what makes the movement
                 // feel like a ramp rather than a toggle. Air speed is capped lower than ground
                 // speed, so a jump covers less ground than the run that launched it.
-                const float maxSpeed = onGround ? kMaxRunVelocity : kMaxAirVelocity;
+                const float maxSpeed = onGround ? movement.maxRunVelocity : movement.maxAirVelocity;
                 if (state.left && !state.right) {
                     vx = std::max(vx - accel, -maxSpeed);
                 } else if (state.right && !state.left) {
@@ -119,7 +120,7 @@ public:
 
                 // Dash is edge triggered -- the key must go down this frame and not last frame --
                 // and rate limited so it can only fire once per kDashInterval frames.
-                const bool dashPressed = state.dash && !input.lastKeydown.test(Key::C);
+                const bool dashPressed = state.dash && !input.lastKeydown.test(DASH_BIND);
                 if (dashPressed && input.lastDash >= kDashInterval) {
                     input.dashDir = vx < 0.0f ? -1.0f : 1.0f;
                     input.dashTimer = kDashFrames;
@@ -139,7 +140,7 @@ public:
             //   on the ground              -> a normal jump
             //   against a wall, airborne   -> a wall jump, up and away from that wall
             //   in the air, nothing there  -> no jump at all
-            const bool jumpPressed = state.jump && !input.lastKeydown.test(Key::Z);
+            const bool jumpPressed = state.jump && !input.lastKeydown.test(JUMP_BIND);
             if (jumpPressed && onGround) {
                 movement.velocity.y = -kJumpVelocity;
                 input.lastWallSide = 0;
@@ -175,7 +176,7 @@ public:
             // Jump-cut: letting go of jump while still rising kills most of the rise. This is what
             // turns one jump button into a range of jump heights -- a tap clears a tile, a hold
             // clears four.
-            const bool jumpReleased = !state.jump && input.lastKeydown.test(Key::Z);
+            const bool jumpReleased = !state.jump && input.lastKeydown.test(JUMP_BIND);
             if (jumpReleased && movement.velocity.y < 0) {
                 movement.velocity.y *= kJumpCutMultiplier;
             }
@@ -196,12 +197,12 @@ private:
 
     static InputState ReadInput(const InputComponent& input) {
         InputState s;
-        s.left  = input.keydown.test(Key::Left);
-        s.right = input.keydown.test(Key::Right);
-        s.up    = input.keydown.test(Key::Up);
-        s.down  = input.keydown.test(Key::Down);
-        s.jump  = input.keydown.test(Key::Z);
-        s.dash  = input.keydown.test(Key::C);
+        s.left  = input.keydown.test(LEFT_BIND);
+        s.right = input.keydown.test(RIGHT_BIND);
+        s.up    = input.keydown.test(UP_BIND);
+        s.down  = input.keydown.test(DOWN_BIND);
+        s.jump  = input.keydown.test(JUMP_BIND);
+        s.dash  = input.keydown.test(DASH_BIND);
         return s;
     }
 

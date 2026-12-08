@@ -89,9 +89,14 @@ public:
         for (const PendingSpawn& spawn : pending) {
             const EntityID zombie = entities.CreateEntity("Zombie");
 
+
+
             using namespace SpriteUtilities;
             LocationComponent zombieLoc{spawn.at};
             MovementComponent zombieMove{spawn.velocity};
+            float speedFactor = static_cast<float>(std::uniform_real_distribution<float>(1.8,3.5)(zombieRng()));
+            zombieMove.maxRunVelocity /= speedFactor;
+            zombieMove.maxAirVelocity /= speedFactor; // zombies are half as fast as the player.
             // The zombie's walk animation lives in the same atlas as everything else. The sprites
             // are registered once per zombie, which is cheap: SpriteManager returns the existing id
             // when the same file and rectangle are registered again.
@@ -99,7 +104,7 @@ public:
             // resource root in front of them.
             MovementAnimationComponent zombieAnimations =
                 GetMovementAnimation(ResourceRoot() + zombiePath, engine->GetSpriteManager(),
-                                     kZombiePixelSizeX, kZombiePixelSizeY);
+                                     kZombiePixelSizeX, kZombiePixelSizeY,speedFactor);
             // The zombie's sprite is drawn at the zombie's own box and steps through that animation.
             SpriteComponent zombieSprite{zombieAnimations.GetStationarySprite(),
                                        {{0.0f, 0.0f}, kZombieSizeX, kZombieSizeY}, true,
@@ -116,7 +121,7 @@ public:
             FromSpawnComponent zombieOrigin{spawn.spawnerID};
 
             TimedInputComponent timedInput;
-            timedInput.keydown.set(static_cast<size_t>(zombieMove.velocity.x < 0 ? sf::Keyboard::Scancode::Left : sf::Keyboard::Scancode::Right));
+            timedInput.keydown.set(static_cast<size_t>(zombieMove.velocity.x < 0 ? LEFT_BIND : RIGHT_BIND));
             timedInput.timer = 20;
 
             entities.template AddComponent<MovementAnimationComponent>(zombie, zombieAnimations);

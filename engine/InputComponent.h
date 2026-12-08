@@ -11,12 +11,23 @@
 #include <SFML/Graphics/Sprite.hpp>
 #include <SFML/Graphics/Texture.hpp>
 #include <SFML/Window/Keyboard.hpp>
+#include "Keyboard.h"
 
 namespace ECSEngine {
+
+constexpr auto LEFT_BIND = Key::A;
+constexpr auto RIGHT_BIND = Key::D;
+constexpr auto DOWN_BIND = Key::S;
+constexpr auto UP_BIND = Key::W;
+constexpr auto JUMP_BIND = Key::Space;
+constexpr auto DASH_BIND = Key::LControl;
 
 // The player's input state. The two bitsets are written by the engine's event pump and read by
 // InputSystem; the other fields are memory the input system needs from one frame to the next (dash
 // cooldown, last wall jumped, dash burst).
+
+
+
 struct InputComponent {
     // Defaulted so the sparse set can clear a removed slot with InputComponent{}.
     InputComponent(EntityID whichEntity = std::numeric_limits<EntityID>::max())
