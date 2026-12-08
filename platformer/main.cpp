@@ -200,7 +200,7 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
                 spawner.spawnType = "zombie";
                 spawner.timeToNextSpawn = 0;  // first zombie after a full interval, not immediately
                 spawner.timeBetweenSpawns = kSpawnInterval;
-                spawner.totalSpawns = -1;  // keep spawning for the whole session
+                spawner.totalSpawns = 5;  // keep spawning for the whole session
 
                 entityManager.template AddComponent<ECSEngine::SpawnComponent>(id, spawner);
                 entityManager.template AddComponent<ECSEngine::LocationComponent>(id, loc);
