@@ -69,6 +69,10 @@ static constexpr int kLayerWorld = 2;
 static constexpr int kLayerPlayer = 3;
 static constexpr int kLayerHud = 4;
 
+// How fast the sky scrolls against the camera, as a fraction of the play plane. Below 1.0 so the
+// background drifts behind the level instead of moving with it.
+static constexpr float kSkyParallax = 0.25f;
+
 #define COMPONENTS                                                                             \
     ECSEngine::LocationComponent, ECSEngine::MovementComponent, ECSEngine::CollisionComponent, \
         ECSEngine::SpriteComponent, ECSEngine::SpawnComponent, ECSEngine::CameraComponent,     \
@@ -177,9 +181,12 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
                                              origin.y + static_cast<float>(row) * scale};
 
             // The sprite's draw box is relative to the entity location, so it starts at the cell's
-            // top-left and is one tile wide and tall.
+            // top-left and is one tile wide and tall. The sky layer is the only one that scrolls
+            // slower than the play plane; the world has to move exactly with the player, or the
+            // floor slides out from under the feet that the physics has resting on it.
+            const float parallax = layer == kLayerSky ? kSkyParallax : 1.0f;
             ECSEngine::SpriteComponent sprite{c[symbol].id, {ECSEngine::Point2D{0.0f, 0.0f}, scale, scale},
-                                              true, layer, {}};
+                                              true, layer, {}, parallax};
             ECSEngine::LocationComponent loc{cellLoc};
 
             const ECSEngine::EntityID id = entityManager.CreateEntity("tile");

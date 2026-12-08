@@ -18,12 +18,21 @@ public:
 
     // Draw order and effect. Sprites are batched by (layer, shader), so everything that shares both
     // is drawn together in one call. Lower layers draw first, so a background gets a lower layer
-    // than the player. Parallax scroll speed is derived from the layer in the sprite system.
+    // than the player.
     int layer = 0;
 
     // Shader registered with ShaderManager, or empty for none. A name that was never registered
     // draws unshaded rather than failing, so art can be added before its shader exists.
     std::string shaderName;
+
+    // How fast this sprite scrolls against the camera, as a fraction of the play plane. 1.0 is the
+    // play plane: the sprite moves exactly with the world, so a floor and the player standing on it
+    // keep the same relative position. Below 1.0 is a background that lags behind (parallax); above
+    // 1.0 is a foreground that outruns the world. Only read for worldSpace sprites.
+    //
+    // This is per-sprite rather than derived from the layer because one level mixes both: the ground
+    // and the player share a scroll speed but not a draw order.
+    float parallax = 1.0f;
 };
 
 }  // namespace ECSEngine

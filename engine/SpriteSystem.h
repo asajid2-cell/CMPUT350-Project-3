@@ -71,11 +71,13 @@ public:
             const Point2D location = entities.template GetComponent<LocationComponent>(id).loc;
 
             // Where this sprite's rect lands on screen. World sprites go through the camera, with the
-            // parallax offset applied first so a low layer lags behind the camera.
+            // parallax offset applied first so a sprite below 1.0 scrolls slower than the play plane.
+            // The offset is what sells depth: at 1.0 it is zero and the sprite moves exactly with the
+            // world, which is what keeps the player on the ground plane.
             Rect onScreen = sprite.bounds;
             onScreen.topLeft += location;
             if (sprite.worldSpace) {
-                const float parallax = ParallaxFactor(sprite.layer);
+                const float parallax = sprite.parallax;
                 onScreen.topLeft.x += window.GetWorldCenter().x * (1.0f - parallax);
                 onScreen.topLeft.y += window.GetWorldCenter().y * (1.0f - parallax);
                 onScreen = window.WorldToWindow(onScreen);
@@ -116,8 +118,12 @@ public:
                 ++i;
             }
 
+            // SFML 3.1 reads vertex texcoords as texels unless this is Normalized, and the quads below
+            // carry 0..1 UVs. Without it every sprite samples the atlas's first texel (0,0, transparent),
+            // so the whole scene draws as nothing -- the black window.
             sf::RenderStates states;
             states.texture = &spriteManager.GetTexture();
+            states.coordinateType = sf::CoordinateType::Normalized;
             if (!shaderName.empty()) {
                 if (sf::Shader* shader = shaderManager.GetShader(shaderName)) states.shader = shader;
             }
@@ -153,19 +159,11 @@ public:
         out[3] = sf::Vertex({x1, y1}, sf::Color::White, {u1, v1});
     }
 
-    // Scroll multiplier for a parallax layer, matching the draw order: layer 0 draws first and is the
-    // farthest background, so it moves slowest; the factor grows with the layer until the ordinary
-    // play plane sits at 1.0 (moves exactly with the camera) and anything above moves faster, which
-    // reads as being in front. Floored at a small positive value so a far layer still drifts and a
-    // negative layer can never invert the scroll.
-    static float ParallaxFactor(int layer) {
-        const float factor = kParallaxBase + static_cast<float>(layer) * kParallaxStep;
-        return std::max(factor, kParallaxFloor);
-    }
-
-    static constexpr float kParallaxBase = 0.4f;  // layer 0: the farthest background
-    static constexpr float kParallaxStep = 0.2f;  // +0.2 per layer; layer 3 reaches 1.0
-    static constexpr float kParallaxFloor = 0.05f;
+    // Parallax used to be derived from layer here. That coupled draw order to scroll speed, and the
+    // moment the ground was put on a lower layer than the player (so it draws behind it) it also
+    // started scrolling slower -- the floor slid out from under the player's feet while the physics
+    // said they were resting on it. Each sprite now carries its own `parallax`, set to 1.0 by
+    // default, and the level only lowers it for background layers.
 };
 
 }  // namespace ECSEngine
