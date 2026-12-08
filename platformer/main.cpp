@@ -1,3 +1,4 @@
+#include <cassert>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
@@ -18,7 +19,6 @@
 #include "CollisionComponent.h"
 #include "CollisionLateSystem.h"
 #include "CollisionSystem.h"
-
 #include "ECSEngine.h"
 #include "EnemyMovementSystem.h"
 #include "EntityManager.h"
@@ -214,10 +214,11 @@ using Engine = ECSEngine::ECSEngine<COMPONENTS>;
 // Loads one .map file into the engine. A dictionary of 1 is sprites only (the sky layer); 2 adds a
 // collision box per sprite (the world). Every grid cell becomes an entity at its world position,
 // and the spawner symbol S gets a SpawnComponent instead of a collider.
-
 void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<COMPONENTS>& entityManager,
              const std::string& path, const std::string& file, int layer, float parallax = 1.0f,
              char onlySymbol = '\0') {
+std::unique_ptr<Matrix<bool>> LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<COMPONENTS>& entityManager,
+             const std::string& path, const std::string& file, int layer) {
     std::fstream fs;
     fs.open(std::filesystem::path{path} / std::filesystem::path{file}, std::fstream::in);
     assert(!fs.fail());
@@ -288,10 +289,21 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
     }
 
     assert(i == 6);
+    auto originX = static_cast<int>(pts[0]);
+    auto originY = static_cast<int>(pts[1]);
+
+    auto tileSizeX = static_cast<int>(pts[2]);
+    auto tileSizeY = static_cast<int>(pts[3]);
+
+    auto tileCountX = static_cast<int>(pts[4]);
+    auto tileCountY = static_cast<int>(pts[5]);
 
 
     ECSEngine::Point2D origin{pts[0], pts[1]};
     float scale = pts[2]; // WARNING: assuming that given tile <width> <height>, <width> = <height>. Because our scaling doest change between x adn y
+    ECSEngine::Point2D worldTileSize{pts[4], pts[5]};
+    ECSEngine::Point2D tileSize{pts[2], pts[3]};
+    std::unique_ptr<Matrix<bool>> Tiles(std::make_unique<Matrix<bool>>(tileCountY, tileCountX, tileSizeX, tileSizeY, false));
 
     
     for (size_t row = 0; row < static_cast<size_t>(pts[5]); ++row) {
@@ -355,11 +367,12 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
                 collision.hazard = (symbol == 'x');
                 collision.collisionBox = {info->offset, info->width, info->height};
                 entityManager.template AddComponent<ECSEngine::CollisionComponent>(id, collision);
+                (*Tiles)(row,col) = true;
             }
 
 
         }
-    }
+    } return Tiles;
 
 
 
@@ -418,6 +431,11 @@ int main(int argc, char* argv[]) {
     LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyMid, kParallaxMid, 'h');
     LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyNear, kParallaxNear, 'm');
     LoadMap(spriteManager, entityManager, gResourcePath, "world.map", kLayerWorld);
+    // Load maps
+    // Layer order: sky behind the world, gameplay sprites in front of both. The parallax factor in
+    // SpriteSystem is derived from the layer, so the sky drifts slower than the level.
+    LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSky);
+    auto mapInfo = LoadMap(spriteManager, entityManager, gResourcePath, "world.map", kLayerWorld);
 
     // The scene has its own WindowManager (sharing the engine's window). The camera belongs to the
     // scene now, so the view centre and scale are set there, not on the engine.
@@ -591,7 +609,7 @@ int main(int argc, char* argv[]) {
     sm.AddSystem(std::make_unique<ECSEngine::SpriteSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpawnSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::EnemyMovementSystem<COMPONENTS>>());
-    sm.AddSystem(std::make_unique<ECSEngine::AISystem<COMPONENTS>>(GetTileMatrix(gResourcePath, "world.map"), player));
+    sm.AddSystem(std::make_unique<ECSEngine::AISystem<COMPONENTS>>(mapInfo, player));
 
     engine.AddScene(gameplay);
     engine.Run();
