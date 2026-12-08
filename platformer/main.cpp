@@ -333,11 +333,12 @@ int main(int argc, char* argv[]) {
     ECSEngine::EntityManager<COMPONENTS>& entityManager = gameplay->GetEntityManager();
     ECSEngine::SpriteManager& spriteManager = engine.GetSpriteManager();
 
-    // Load maps. The sky map is read three times, once per depth band, each pass placing only that
-    // band's symbol on its own layer with its own scroll speed. Three distinct speeds are what make
-    // the background read as depth. The world is one pass at the play plane (parallax 1.0), so it
-    // moves exactly with the player and the floor stays under their feet.
-    LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyFar, kParallaxFar, 't');
+    // Load maps. The sky is a full-coverage base of far hills, then two bands laid over it: each
+    // pass places only its own symbol on its own layer at its own scroll speed. Three distinct
+    // speeds are what make the background read as depth; the base is what stops a gap opening
+    // between bands when one scrolls faster and leaves the square behind. The world is one pass at
+    // the play plane (parallax 1.0), so it moves exactly with the player.
+    LoadMap(spriteManager, entityManager, gResourcePath, "sky-base.map", kLayerSkyFar, kParallaxFar);
     LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyMid, kParallaxMid, 'h');
     LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyNear, kParallaxNear, 'm');
     LoadMap(spriteManager, entityManager, gResourcePath, "world.map", kLayerWorld);
