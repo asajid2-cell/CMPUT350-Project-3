@@ -29,9 +29,10 @@ namespace ECSEngine {
 
 constexpr size_t kSpawnLimit{5};
 
-// Stars draw in front of the level tiles but behind the HUD. The library keeps the layer numbers
-// here rather than depending on the game's own constants.
-const int kStarLayer = 3;
+// Spawned actors draw in front of the level tiles but behind the HUD. The library keeps the layer
+// number here rather than depending on the game's own constants, so it has to sit above every
+// background layer the game uses (the game's near sky is 2, its world 3) and below the HUD.
+const int kActorLayer = 4;
 
 // One shared generator. Seeded from random_device so runs differ, which is fine here: nothing about
 // the game's correctness depends on the zombie directions.
@@ -108,7 +109,7 @@ public:
             // The zombie's sprite is drawn at the zombie's own box and steps through that animation.
             SpriteComponent zombieSprite{zombieAnimations.GetStationarySprite(),
                                        {{0.0f, 0.0f}, kZombieSizeX, kZombieSizeY}, true,
-                                       kStarLayer, {}};
+                                       kActorLayer, {}};
             CollisionComponent zombieCollision{};
             zombieCollision.mTag = CollisionComponent::CollisionTag::ZOMBIE;
             GravityComponent playerGravity{{0.0f, 1.0f}};

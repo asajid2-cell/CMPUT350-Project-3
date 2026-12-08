@@ -64,6 +64,11 @@ public:
     // Runs until the window closes or the last scene pops itself.
     void Run();
 
+    // The colour the window is cleared to each frame. The game sets this to its sky colour so a
+    // background band that scrolls out of view leaves sky behind it, not black. Defaults to black,
+    // which is the same as before this existed.
+    void SetClearColour(const sf::Color& colour) { mClearColour = colour; }
+
     SoundManager& GetSoundManager() override { return mSoundManager; }
 
     SpriteManager& GetSpriteManager() override { return mSpriteManager; }
@@ -99,6 +104,8 @@ private:
     std::vector<std::shared_ptr<SceneView<Components...>>> mNewScenes;  // added during a frame
     size_t mPopRequests = 0;  // PopScene calls waiting for the end of the current frame
 
+    sf::Color mClearColour = sf::Color::Black;  // what the window is cleared to each frame
+
     bool mExit = false;  // set when the window closes; ProcessEvents reports it to Run
 };
 
@@ -122,7 +129,7 @@ void ECSEngine<Components...>::Run() {
         // Nothing left to run: the game is over.
         if (mScenes.empty()) break;
 
-        mWindowManager.GetWindow()->clear();
+        mWindowManager.GetWindow()->clear(mClearColour);
 
         // Only the top scene runs. It comes off after the frame, whether it finished or a system
         // asked for it to be popped, and whatever is underneath resumes.

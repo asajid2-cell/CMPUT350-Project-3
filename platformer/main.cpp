@@ -1,25 +1,28 @@
-#include <cassert>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <cassert>
 #include <memory>
 #include <optional>
-#include <regex>
-#include <sstream>
 #include <string>
+#include <sstream>
+#include <regex>
 #include <unordered_map>
 #include <vector>
-
-#include "../cmake-build-debug/_deps/harfbuzz-src/src/hb-cplusplus.hh"
-#include "AnimationComponent.h"
-#include "AISystem.h"
 #include "CameraSystem.h"
 #include "CollisionComponent.h"
 #include "CollisionLateSystem.h"
 #include "CollisionSystem.h"
+
 #include "ECSEngine.h"
 #include "EnemyMovementSystem.h"
 #include "EntityManager.h"
+#include "AnimationComponent.h"
+
+
+#include "EnemyMovementSystem.h"
+
+
 #include "EntitySpecs.h"
 #include "GravitySystem.h"
 #include "InputComponent.h"
@@ -27,8 +30,6 @@
 #include "LivesComponent.h"
 #include "LocationComponent.h"
 #include "MathUtil.h"
-#include "Matrix.h"
-#include "MovementAnimationSystem.h"
 #include "MovementSystem.h"
 #include "ScoreComponent.h"
 #include "ScoreSystem.h"
@@ -38,7 +39,8 @@
 #include "SpriteComponent.h"
 #include "SpriteManager.h"
 #include "SpriteSystem.h"
-#include <memory>
+#include "MovementAnimationSystem.h"
+#include <SFML/Graphics/Color.hpp>
 #include <SFML/Graphics/Texture.hpp>
 
 // Where the asset folder lives at run time. Overridable with -path so the exe can be pointed at a
@@ -61,16 +63,27 @@ static constexpr float kPlayerStartY = 64.0f * 7.0f;
 // 768, so a centre of 512 frames rows 2..13 -- the playable half.
 static constexpr float kCameraY = 512.0f;
 
-// Draw layers, low to high. The sprite system uses these for both sorting and parallax, so the sky
-// is the slowest-moving layer and the HUD sits on top.
-static constexpr int kLayerSky = 0;
-static constexpr int kLayerWorld = 2;
-static constexpr int kLayerPlayer = 3;
-static constexpr int kLayerHud = 4;
+// Draw layers, low to high. The sprite system uses these for sorting only; scroll speed is the
+// per-sprite parallax below. The three sky layers sit behind the world, the world and player share
+// the play plane, and the HUD is screen-space so its layer just keeps it on top.
+static constexpr int kLayerSkyFar = 0;   // hills, slowest
+static constexpr int kLayerSkyMid = 1;   // more hills
+static constexpr int kLayerSkyNear = 2;  // the closest ridge
+static constexpr int kLayerWorld = 3;
+static constexpr int kLayerPlayer = 4;
+static constexpr int kLayerHud = 5;
 
-// How fast the sky scrolls against the camera, as a fraction of the play plane. Below 1.0 so the
-// background drifts behind the level instead of moving with it.
-static constexpr float kSkyParallax = 0.25f;
+// Scroll speed of each background band against the camera, as a fraction of the play plane. Three
+// distinct values are what make the depth read. Wider spread than a real perspective would give,
+// on purpose: the point is that a viewer plainly sees three speeds, not that they are physical.
+static constexpr float kParallaxFar = 0.15f;
+static constexpr float kParallaxMid = 0.35f;
+static constexpr float kParallaxNear = 0.65f;
+
+// The colour the window is cleared to. The sky bands are hills with transparent above them, so the
+// clear colour is what shows through as sky. It matches the far band's fill, so a band that scrolls
+// out of the view leaves the same colour behind rather than a seam against black.
+const sf::Color kSkyColour(180, 132, 0);
 
 #define COMPONENTS                                                                             \
     ECSEngine::LocationComponent, ECSEngine::MovementComponent, ECSEngine::CollisionComponent, \
@@ -85,8 +98,9 @@ using Engine = ECSEngine::ECSEngine<COMPONENTS>;
 // Loads one .map file into the engine. A dictionary of 1 is sprites only (the sky layer); 2 adds a
 // collision box per sprite (the world). Every grid cell becomes an entity at its world position,
 // and the spawner symbol S gets a SpawnComponent instead of a collider.
-std::unique_ptr<Matrix<bool>> LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<COMPONENTS>& entityManager,
-             const std::string& path, const std::string& file, int layer) {
+void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<COMPONENTS>& entityManager,
+             const std::string& path, const std::string& file, int layer, float parallax = 1.0f,
+             char onlySymbol = '\0') {
     std::fstream fs;
     fs.open(std::filesystem::path{path} / std::filesystem::path{file}, std::fstream::in);
     assert(!fs.fail());
@@ -157,21 +171,10 @@ std::unique_ptr<Matrix<bool>> LoadMap(ECSEngine::SpriteManager& spriteManager, E
     }
 
     assert(i == 6);
-    auto originX = static_cast<int>(pts[0]);
-    auto originY = static_cast<int>(pts[1]);
-
-    auto tileSizeX = static_cast<int>(pts[2]);
-    auto tileSizeY = static_cast<int>(pts[3]);
-
-    auto tileCountX = static_cast<int>(pts[4]);
-    auto tileCountY = static_cast<int>(pts[5]);
-
 
     ECSEngine::Point2D origin{pts[0], pts[1]};
     float scale = pts[2]; // WARNING: assuming that given tile <width> <height>, <width> = <height>. Because our scaling doest change between x adn y
-    ECSEngine::Point2D worldTileSize{pts[4], pts[5]};
-    ECSEngine::Point2D tileSize{pts[2], pts[3]};
-    std::unique_ptr<Matrix<bool>> Tiles(std::make_unique<Matrix<bool>>(tileCountY, tileCountX, tileSizeX, tileSizeY, false));
+    ECSEngine::Point2D worldSize{pts[4], pts[5]};
 
     
     for (size_t row = 0; row < static_cast<size_t>(pts[5]); ++row) {
@@ -184,6 +187,9 @@ std::unique_ptr<Matrix<bool>> LoadMap(ECSEngine::SpriteManager& spriteManager, E
             const char symbol = line[col];
             // A '.' or an undefined character is not in the dictionary, so nothing is placed there.
             if (c.find(symbol) == c.end()) continue;
+            // The sky map is loaded once per depth band; each pass places only its own band's
+            // symbols, so a band's cells land on that band's layer and no others.
+            if (onlySymbol != '\0' && symbol != onlySymbol) continue;
 
             // The grid cell's world position. Every entity gets its own location, which is what
             // the sprite and collision systems treat as the entity's origin.
@@ -191,10 +197,9 @@ std::unique_ptr<Matrix<bool>> LoadMap(ECSEngine::SpriteManager& spriteManager, E
                                              origin.y + static_cast<float>(row) * scale};
 
             // The sprite's draw box is relative to the entity location, so it starts at the cell's
-            // top-left and is one tile wide and tall. The sky layer is the only one that scrolls
-            // slower than the play plane; the world has to move exactly with the player, or the
-            // floor slides out from under the feet that the physics has resting on it.
-            const float parallax = layer == kLayerSky ? kSkyParallax : 1.0f;
+            // top-left and is one tile wide and tall. Parallax is per-sprite: the caller passes the
+            // band's speed, and the world/player default to the play plane so the floor stays under
+            // the feet that the physics has resting on it.
             ECSEngine::SpriteComponent sprite{c[symbol].id, {ECSEngine::Point2D{0.0f, 0.0f}, scale, scale},
                                               true, layer, {}, parallax};
             ECSEngine::LocationComponent loc{cellLoc};
@@ -229,12 +234,9 @@ std::unique_ptr<Matrix<bool>> LoadMap(ECSEngine::SpriteManager& spriteManager, E
                 collision.hazard = (symbol == 'x');
                 collision.collisionBox = {info->offset, info->width, info->height};
                 entityManager.template AddComponent<ECSEngine::CollisionComponent>(id, collision);
-                (*Tiles)(row,col) = true;
             }
-
-
         }
-    } return Tiles;
+    }
 
 
 
@@ -256,6 +258,7 @@ int main(int argc, char* argv[]) {
 
     // Engine test code
     Engine engine(1024, 768, "Test Engine");
+    engine.SetClearColour(kSkyColour);
 
     // Load sounds. From the editor's own sfx set: a jump for leaving the ground, a footstep for
     // landing, the gem chime for a collected star, the error blip for a wall slide, and a higher
@@ -280,11 +283,14 @@ int main(int argc, char* argv[]) {
     ECSEngine::EntityManager<COMPONENTS>& entityManager = gameplay->GetEntityManager();
     ECSEngine::SpriteManager& spriteManager = engine.GetSpriteManager();
 
-    // Load maps
-    // Layer order: sky behind the world, gameplay sprites in front of both. The parallax factor in
-    // SpriteSystem is derived from the layer, so the sky drifts slower than the level.
-    LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSky);
-    auto mapInfo = LoadMap(spriteManager, entityManager, gResourcePath, "world.map", kLayerWorld);
+    // Load maps. The sky map is read three times, once per depth band, each pass placing only that
+    // band's symbol on its own layer with its own scroll speed. Three distinct speeds are what make
+    // the background read as depth. The world is one pass at the play plane (parallax 1.0), so it
+    // moves exactly with the player and the floor stays under their feet.
+    LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyFar, kParallaxFar, 't');
+    LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyMid, kParallaxMid, 'h');
+    LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyNear, kParallaxNear, 'm');
+    LoadMap(spriteManager, entityManager, gResourcePath, "world.map", kLayerWorld);
 
     // The scene has its own WindowManager (sharing the engine's window). The camera belongs to the
     // scene now, so the view centre and scale are set there, not on the engine.
@@ -430,7 +436,6 @@ int main(int argc, char* argv[]) {
     sm.AddSystem(std::make_unique<ECSEngine::SpriteSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpawnSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::EnemyMovementSystem<COMPONENTS>>());
-    sm.AddSystem(std::make_unique<ECSEngine::AISystem<COMPONENTS>>(mapInfo, player));
 
     engine.AddScene(gameplay);
     engine.Run();

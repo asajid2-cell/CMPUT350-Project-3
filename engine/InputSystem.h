@@ -231,7 +231,7 @@ private:
         MovementComponent bulletMovement{locationClicked - bulletLocation.loc};
         bulletMovement.velocity.Normalize();
         bulletMovement.velocity = bulletMovement.velocity * 30.0f;
-        SpriteComponent bulletSprite{clickComponent.bulletID,{{0.0f,0.0f}, bulletSize.x, bulletSize.y},true, 3, {}};
+        SpriteComponent bulletSprite{clickComponent.bulletID,{{0.0f,0.0f}, bulletSize.x, bulletSize.y},true, 4, {}};
 
         GravityComponent gravity{{1.0f, 0.0f}};
 
