@@ -28,4 +28,21 @@ bool ShaderManager::HasShader(const std::string& shaderName) const {
     return mShaders.find(shaderName) != mShaders.end();
 }
 
+void ShaderManager::SetUniform(const std::string& shaderName, const std::string& uniform, float value) {
+    auto it = mShaders.find(shaderName);
+    if (it != mShaders.end()) it->second.setUniform(uniform, value);
+}
+
+void ShaderManager::SetUniform(const std::string& shaderName, const std::string& uniform,
+                               const sf::Glsl::Vec2& value) {
+    auto it = mShaders.find(shaderName);
+    if (it != mShaders.end()) it->second.setUniform(uniform, value);
+}
+
+void ShaderManager::SetUniform(const std::string& shaderName, const std::string& uniform,
+                               const sf::Glsl::Vec4& value) {
+    auto it = mShaders.find(shaderName);
+    if (it != mShaders.end()) it->second.setUniform(uniform, value);
+}
+
 }  // namespace ECSEngine
