@@ -38,6 +38,12 @@
 #include "ParticleSystem.h"
 #include "PathfindingSystem.h"
 #include "PauseSystem.h"
+#include "NemesisComponent.h"
+#include "NemesisSystem.h"
+#include "NemesisHudSystem.h"
+#include "NemesisArenaSystem.h"
+#include "ProfileSystem.h"
+#include "PlayerProfile.h"
 #include "TextDraw.h"
 #include "MathUtil.h"
 #include "Matrix.h"
@@ -151,7 +157,8 @@ const sf::Color kSkyColour(180, 132, 0);
         ECSEngine::MovementAnimationComponent, ECSEngine::ClickComponent,                     \
         ECSEngine::TimedInputComponent, ECSEngine::HitFlashComponent,                           \
         ECSEngine::ParticleComponent, ECSEngine::ParticleStylesComponent,                       \
-        ECSEngine::ProgressComponent, ECSEngine::PathFollowerComponent
+        ECSEngine::ProgressComponent, ECSEngine::PathFollowerComponent,                        \
+        ECSEngine::NemesisComponent
 using Engine = ECSEngine::ECSEngine<COMPONENTS>;
 
 // Given an NxM map of tiles. A TileMatrix is an NxM matrix of bits. Where a given matrix entry is 1 if its corresponding tile has a collision component
@@ -464,6 +471,76 @@ static ECSEngine::PathGrid BuildWorldGrid(const std::string& path) {
     return grid;
 }
 
+// Stand-in for the nemesis body until we pick a dedicated sprite together. It is the large orange
+// horned creature from the enemies sheet, drawn at 2.5x a tile so it reads as an imposing boss.
+static constexpr float kBossSize = 160.0f;  // 2.5 tiles at 64 units each
+static ECSEngine::SpriteID BossSprite(ECSEngine::SpriteManager& sm) {
+    return sm.RegisterTexture(gResourcePath + "/spritesheet-enemies-default.png",
+                              ECSEngine::Rect{ECSEngine::Point2D{448.0f, 0.0f}, 64.0f, 64.0f});
+}
+
+// A flat arena as a tiny map: a stone floor with walls on both ends and two pillars to break up the
+// space. Built from the same tile sheet the level uses, so the art matches. Returns the solid grid
+// for the boss's pathing, in the same form BuildWorldGrid produces.
+static ECSEngine::PathGrid BuildArena(ECSEngine::SpriteManager& sm,
+                                      ECSEngine::EntityManager<COMPONENTS>& em) {
+    // The room is exactly the window: 16 x 12 tiles at 64 units is 1024 x 768, so the camera sits
+    // still and shows the whole arena at once. '#' wall, 'P' pillar, '.' open.
+    constexpr int cols = 16;
+    constexpr int rows = 12;
+    constexpr float tile = 64.0f;
+    const char* layout[rows] = {
+        "#..............#",
+        "#..............#",
+        "#....PP........#",
+        "#..............#",
+        "#..............#",
+        "#........PP....#",
+        "#..............#",
+        "#..............#",
+        "#..............#",
+        "#..............#",
+        "#..............#",
+        "################",
+    };
+    // Two floor tiles from the tiles sheet: a wave (the level's ground) and a brick, so the arena
+    // reads as a different room.
+    const ECSEngine::SpriteID floor = sm.RegisterTexture(
+        gResourcePath + "/spritesheet-tiles-default.png",
+        ECSEngine::Rect{ECSEngine::Point2D{128.0f, 64.0f}, 64.0f, 64.0f});
+    const ECSEngine::SpriteID brick = sm.RegisterTexture(
+        gResourcePath + "/spritesheet-tiles-default.png",
+        ECSEngine::Rect{ECSEngine::Point2D{1024.0f, 960.0f}, 64.0f, 64.0f});
+
+    std::vector<uint8_t> solid(static_cast<size_t>(cols) * rows, 0);
+    for (int r = 0; r < rows; ++r) {
+        const std::string line(layout[r]);
+        for (int c = 0; c < cols; ++c) {
+            const char chr = line.at(static_cast<size_t>(c));
+            if (chr == '.') continue;
+            const bool isPillar = chr == 'P';
+            if (isPillar || chr == '#')
+                solid[static_cast<size_t>(r) * cols + static_cast<size_t>(c)] = 1;
+
+            const ECSEngine::EntityID id = em.CreateEntity("arena-tile");
+            ECSEngine::SpriteComponent sprite{isPillar ? brick : floor,
+                                              {ECSEngine::Point2D{0.0f, 0.0f}, tile, tile}, true,
+                                              kLayerWorld, "", 1.0f};
+            ECSEngine::LocationComponent loc{
+                ECSEngine::Point2D{static_cast<float>(c) * tile, static_cast<float>(r) * tile}};
+            ECSEngine::CollisionComponent col{};
+            col.staticEntity = true;
+            col.collisionBox = {{0.0f, 0.0f}, tile, tile};
+            em.AddComponent<ECSEngine::SpriteComponent>(id, sprite);
+            em.AddComponent<ECSEngine::LocationComponent>(id, loc);
+            em.AddComponent<ECSEngine::CollisionComponent>(id, col);
+        }
+    }
+    ECSEngine::PathGrid grid;
+    grid.Build(cols, rows, tile, {0.0f, 0.0f}, solid);
+    return grid;
+}
+
 // Builds a fresh gameplay scene: maps, player, HUD, camera, systems. Called by the menu when the
 // player starts. Each call makes a new scene with its own entities, so replaying after a menu start
 // begins from a clean level.
@@ -486,6 +563,12 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildMenu(Engine& engin
 static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildEnd(
     Engine& engine, const ECSEngine::EndSceneSystem<COMPONENTS>::Result& result,
     const sf::Font& font, const sf::Font& bigFont);
+
+// Builds the nemesis arena scene: the boss fight reached after the level, fed the profile recorded
+// during it. Its end card reuses BuildEnd, so it is mutually recursive with BuildGameplay too.
+static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildBossArena(
+    Engine& engine, const ECSEngine::PlayerProfile& profile, const sf::Font& font,
+    const sf::Font& bigFont);
 
 int main(int argc, char* argv[]) {
     gResourcePath = ResolveResourcePath();
@@ -550,6 +633,11 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
     std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> gameplay = engine.MakeScene();
     ECSEngine::EntityManager<COMPONENTS>& entityManager = gameplay->GetEntityManager();
     ECSEngine::SpriteManager& spriteManager = engine.GetSpriteManager();
+
+    // The run's play-style profile. ProfileSystem folds every frame into this; when the player wins
+    // and the arena opens, the same object is handed to the nemesis so it fights in a style built
+    // from how this run was played.
+    auto profile = std::make_shared<ECSEngine::PlayerProfile>();
 
     // Load maps. The sky is a full-coverage base of far hills, then two bands laid over it: each
     // pass places only its own symbol on its own layer at its own scroll speed. Three distinct
@@ -759,6 +847,8 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
     sm.AddSystem(std::make_unique<ECSEngine::ScoreSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::CameraSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::HitFlashSystem<COMPONENTS>>());
+    // Folds this frame into the run's play-style profile. Observe-only: it changes nothing.
+    sm.AddSystem(std::make_unique<ECSEngine::ProfileSystem<COMPONENTS>>(profile));
     // Ages the particles CollisionSystem spawned this frame, and shrinks them, before they draw.
     sm.AddSystem(std::make_unique<ECSEngine::ParticleSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpriteSystem<COMPONENTS>>());
@@ -771,8 +861,17 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
     sm.AddSystem(std::make_unique<ECSEngine::HudSystem<COMPONENTS>>(font));
     // Decides win/lose and, on an end, pushes the end card with a snapshot of the run.
     sm.AddSystem(std::make_unique<ECSEngine::GameRulesSystem<COMPONENTS>>(
-        [&font, &bigFont](ECSEngine::EngineView<COMPONENTS>* view,
-                          const ECSEngine::ProgressComponent& progress) {
+        [&font, &bigFont, profile](ECSEngine::EngineView<COMPONENTS>* view,
+                                   const ECSEngine::ProgressComponent& progress) {
+            // A win does not end the game: it opens the nemesis arena, fed the profile of this run.
+            // A loss shows the normal card. This is the hook the bonus hangs on - reach the exit and
+            // the boss you have been building a fight against is waiting.
+            if (progress.won) {
+                view->AddScene(
+                    BuildBossArena(*static_cast<Engine*>(view), *profile, font, bigFont));
+                view->PopScene();
+                return;
+            }
             const int kills = [&] {
                 auto& em = view->GetScene()->GetEntityManager();
                 for (const auto& e : em)
@@ -781,7 +880,7 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
                 return 0;
             }();
             ECSEngine::EndSceneSystem<COMPONENTS>::Result result;
-            result.won = progress.won;
+            result.won = false;
             result.kills = kills;
             result.quota = progress.killQuota;
             result.flags = progress.flagsCollected;
@@ -831,7 +930,163 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildEnd(
             -> std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> {
             return BuildGameplay(static_cast<Engine&>(*view), font, bigFont);
         }));
+
+    // The end card restarts on a click, which only fires if some entity carries a ClickComponent for
+    // the engine to write the click into. Without this the "click to play again" prompt is a lie - the
+    // same catcher the menu and pause scenes need.
+    const ECSEngine::EntityID catcher = end->GetEntityManager().CreateEntity("end-click");
+    ECSEngine::ClickComponent endClick{};
+    endClick.isClicked = false;
+    endClick.wasClicked = false;
+    end->GetEntityManager().AddComponent<ECSEngine::ClickComponent>(catcher, endClick);
+
     return end;
+}
+
+// Builds the nemesis arena: a flat room, the player with two lives, and the boss. Everything the
+// fight needs is here, using the systems the level already proved: movement, collision, particles,
+// the sprite batcher. The boss's brain and the fight HUD are the only new systems.
+static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildBossArena(
+    Engine& engine, const ECSEngine::PlayerProfile& profile, const sf::Font& font,
+    const sf::Font& bigFont) {
+    std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> arena = engine.MakeScene();
+    ECSEngine::EntityManager<COMPONENTS>& em = arena->GetEntityManager();
+    ECSEngine::SpriteManager& sm = engine.GetSpriteManager();
+
+    ECSEngine::PathGrid grid = BuildArena(sm, em);
+
+    // Camera: fixed on the arena centre; the room is exactly the window so the view does not scroll.
+    arena->GetWindowManager().SetWorldScale(1);
+    arena->GetWindowManager().SetWorldCenter({512.0f, 384.0f});
+
+    // --- player, placed on the left of the floor ---
+    ECSEngine::EntityID player = 0;
+    {
+        const ECSEngine::EntityID id = em.CreateEntity("arena-player");
+        player = id;
+        ECSEngine::MovementAnimationComponent anim =
+            SpriteUtilities::GetPlayerMovementAnimation(gResourcePath + SpriteUtilities::playerPath,
+                                                        sm);
+        ECSEngine::SpriteComponent sprite{
+            anim.GetStationarySprite(),
+            {ECSEngine::Point2D{0.0f, 0.0f}, SpriteUtilities::kPlayerSizeX,
+             SpriteUtilities::kPlayerSizeY},
+            true, kLayerPlayer, "hit_flash"};
+        ECSEngine::CollisionComponent col{};
+        col.mTag = ECSEngine::CollisionComponent::PLAYER;
+        col.collisionBox = {{0.0f, 0.0f}, SpriteUtilities::kPlayerSizeX,
+                            SpriteUtilities::kPlayerSizeY};
+        ECSEngine::ClickComponent click;
+        click.isClicked = click.wasClicked = false;
+        click.bulletID = sm.RegisterTexture(gResourcePath + "/bullet.png",
+                                            {{0.0f, 0.0f}, 5.0f, 5.0f});
+        // Standing on the arena floor: the floor row starts at y = 11 * 64, so the player's feet sit
+        // there and its top is one player-height above.
+        const ECSEngine::Point2D spawn{200.0f, 704.0f - SpriteUtilities::kPlayerSizeY};
+        ECSEngine::LocationComponent loc{spawn};
+        ECSEngine::MovementComponent move{{0.0f, 0.0f}};
+        ECSEngine::GravityComponent gravity{{0.0f, 1.0f}};
+        ECSEngine::InputComponent input{id};
+        ECSEngine::CameraShake shake{};
+        ECSEngine::HitFlashComponent flash{};
+        // A death in the arena puts the player back here, like it does in the level.
+        ECSEngine::RespawnComponent spawnPoint{spawn};
+        em.AddComponent<ECSEngine::MovementAnimationComponent>(id, anim);
+        em.AddComponent<ECSEngine::LocationComponent>(id, loc);
+        em.AddComponent<ECSEngine::MovementComponent>(id, move);
+        em.AddComponent<ECSEngine::SpriteComponent>(id, sprite);
+        em.AddComponent<ECSEngine::CollisionComponent>(id, col);
+        em.AddComponent<ECSEngine::GravityComponent>(id, gravity);
+        em.AddComponent<ECSEngine::InputComponent>(id, input);
+        em.AddComponent<ECSEngine::CameraShake>(id, shake);
+        em.AddComponent<ECSEngine::ClickComponent>(id, click);
+        em.AddComponent<ECSEngine::HitFlashComponent>(id, flash);
+        em.AddComponent<ECSEngine::RespawnComponent>(id, spawnPoint);
+    }
+
+    // --- boss, on the right, with the profile the run produced folded into it ---
+    {
+        const ECSEngine::EntityID id = em.CreateEntity("nemesis");
+        ECSEngine::SpriteComponent sprite{BossSprite(sm),
+                                          {ECSEngine::Point2D{0.0f, 0.0f}, kBossSize, kBossSize}, true,
+                                          kLayerPlayer, ""};
+        ECSEngine::CollisionComponent col{};
+        col.mTag = ECSEngine::CollisionComponent::BOSS;
+        col.collisionBox = {{20.0f, 30.0f}, kBossSize - 40.0f, kBossSize - 30.0f};
+        ECSEngine::NemesisComponent nem;
+        nem.tendencies = profile.Read();
+        nem.health = nem.maxHealth = 100;
+        // A hot red orb for its shots, generated into the atlas so no extra art file is needed.
+        nem.shotSprite = sm.RegisterBlock(10, 10, sf::Color(255, 110, 60));
+        // Hovering on the right of the room, a little above the floor.
+        ECSEngine::LocationComponent loc{{760.0f, 470.0f}};
+        ECSEngine::MovementComponent move{{0.0f, 0.0f}};
+        em.AddComponent<ECSEngine::SpriteComponent>(id, sprite);
+        em.AddComponent<ECSEngine::LocationComponent>(id, loc);
+        em.AddComponent<ECSEngine::MovementComponent>(id, move);
+        em.AddComponent<ECSEngine::CollisionComponent>(id, col);
+        em.AddComponent<ECSEngine::NemesisComponent>(id, nem);
+    }
+
+    // --- effect palettes, so boss hits, the player's deaths and the projectiles all splatter ---
+    {
+        ECSEngine::ParticleStylesComponent styles{};
+        styles.layer = kLayerPlayer;
+        styles.blood = ECSEngine::Particles::MakeBlockPalette(
+            sm, 5, {{150, 20, 20}, {180, 30, 30}, {110, 12, 18}, {200, 60, 50}});
+        styles.spark = ECSEngine::Particles::MakeBlockPalette(
+            sm, 3, {{255, 220, 120}, {255, 180, 60}, {255, 245, 200}});
+        styles.dust = ECSEngine::Particles::MakeBlockPalette(
+            sm, 4, {{150, 140, 120}, {120, 110, 95}, {175, 165, 145}});
+        const ECSEngine::EntityID stylesHolder = em.CreateEntity("arena-particle-styles");
+        em.AddComponent<ECSEngine::ParticleStylesComponent>(stylesHolder, styles);
+    }
+
+    // --- lives: three, shown as a plain HUD number by the nemesis HUD ---
+    {
+        ECSEngine::LivesComponent lives{};
+        lives.lives = 3;
+        // LoseLife writes the lives digit into whatever entity digitID names when a life is lost.
+        // There is no digit sprite in the arena (the HUD draws the number), so point it at an empty
+        // entity rather than leaving it at 0 - entity 0 is a floor tile, and LoseLife would swap that
+        // tile's texture for a digit on the first death.
+        lives.digitID = em.CreateEntity("arena-lives-blank");
+        const ECSEngine::EntityID id = em.CreateEntity("arena-lives");
+        em.AddComponent<ECSEngine::LivesComponent>(id, lives);
+    }
+
+    auto& sys = arena->GetSystemManager();
+    sys.AddSystem(std::make_unique<ECSEngine::CollisionLateSystem<COMPONENTS>>());
+    sys.AddSystem(std::make_unique<ECSEngine::InputSystem<COMPONENTS>>());
+    sys.AddSystem(std::make_unique<ECSEngine::NemesisSystem<COMPONENTS>>());
+    sys.AddSystem(std::make_unique<ECSEngine::GravitySystem<COMPONENTS>>());
+    sys.AddSystem(std::make_unique<ECSEngine::MovementSystem<COMPONENTS>>());
+    sys.AddSystem(std::make_unique<ECSEngine::MovementAnimationSystem<COMPONENTS>>());
+    sys.AddSystem(std::make_unique<ECSEngine::CollisionSystem<COMPONENTS>>());
+    sys.AddSystem(std::make_unique<ECSEngine::CameraSystem<COMPONENTS>>());
+    sys.AddSystem(std::make_unique<ECSEngine::HitFlashSystem<COMPONENTS>>());
+    sys.AddSystem(std::make_unique<ECSEngine::ParticleSystem<COMPONENTS>>());
+    sys.AddSystem(std::make_unique<ECSEngine::SpriteSystem<COMPONENTS>>());
+    sys.AddSystem(std::make_unique<ECSEngine::NemesisHudSystem<COMPONENTS>>(font, bigFont));
+    // Decides the fight's end and shows the card. The card's "play again" restarts the level.
+    sys.AddSystem(std::make_unique<ECSEngine::NemesisArenaSystem<COMPONENTS>>(
+        [&font, &bigFont](ECSEngine::EngineView<COMPONENTS>* view, bool won, int hits) {
+            ECSEngine::EndSceneSystem<COMPONENTS>::Result result;
+            result.nemesis = true;
+            result.won = won;
+            result.nemesisHits = hits;
+            view->AddScene(BuildEnd(*static_cast<Engine*>(view), result, font, bigFont));
+            view->PopScene();
+        }));
+    // ESC pause works in the arena too, like in the level.
+    sys.AddSystem(std::make_unique<ECSEngine::PauseTriggerSystem<COMPONENTS>>(
+        [&font, &bigFont](ECSEngine::EngineView<COMPONENTS>* view)
+            -> std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> {
+            return BuildPause(static_cast<Engine&>(*view), font, bigFont);
+        }));
+
+    (void)grid;  // reserved: the boss could path the pillars with this later
+    return arena;
 }
 
 static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildMenu(Engine& engine,
