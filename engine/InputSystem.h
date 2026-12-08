@@ -133,7 +133,7 @@ public:
 
                 // Dash is edge triggered -- the key must go down this frame and not last frame --
                 // and rate limited so it can only fire once per kDashInterval frames.
-                const bool dashPressed = state.dash && !input.lastKeydown.test(Key::C);
+                const bool dashPressed = state.dash && !ReadKeys(input.lastKeydown).dash;
                 if (dashPressed && input.lastDash >= kDashInterval) {
                     input.dashDir = vx < 0.0f ? -1.0f : 1.0f;
                     input.dashTimer = kDashFrames;
@@ -153,7 +153,7 @@ public:
             //   on the ground              -> a normal jump
             //   against a wall, airborne   -> a wall jump, up and away from that wall
             //   in the air, nothing there  -> no jump at all
-            const bool jumpPressed = state.jump && !input.lastKeydown.test(Key::Z);
+            const bool jumpPressed = state.jump && !ReadKeys(input.lastKeydown).jump;
             if (jumpPressed && onGround) {
                 movement.velocity.y = -kJumpVelocity;
                 input.lastWallSide = 0;
@@ -189,7 +189,7 @@ public:
             // Jump-cut: letting go of jump while still rising kills most of the rise. This is what
             // turns one jump button into a range of jump heights -- a tap clears a tile, a hold
             // clears four.
-            const bool jumpReleased = !state.jump && input.lastKeydown.test(Key::Z);
+            const bool jumpReleased = !state.jump && ReadKeys(input.lastKeydown).jump;
             if (jumpReleased && movement.velocity.y < 0) {
                 movement.velocity.y *= kJumpCutMultiplier;
             }
@@ -208,14 +208,24 @@ private:
         if (sounds.HasSound(name)) sounds.GetSound(name).play();
     }
 
+    // Two schemes are live at once so either hand works: WASD for movement, arrows also move, and
+    // jump and dash each sit on a letter and a nearby key. Holding a direction only needs one of its
+    // keys down, so W and Up are the same intent.
     static InputState ReadInput(const InputComponent& input) {
+        return ReadKeys(input.keydown);
+    }
+
+    // Same mapping, applied to last frame's bits. The jump and dash edges must be measured with the
+    // same combined predicate as this frame's state: with Space held, testing the raw Z bit on the
+    // previous frame would read "not pressed" every frame and the jump would re-fire continuously.
+    static InputState ReadKeys(const std::bitset<sf::Keyboard::ScancodeCount>& keys) {
         InputState s;
-        s.left  = input.keydown.test(Key::Left);
-        s.right = input.keydown.test(Key::Right);
-        s.up    = input.keydown.test(Key::Up);
-        s.down  = input.keydown.test(Key::Down);
-        s.jump  = input.keydown.test(Key::Z);
-        s.dash  = input.keydown.test(Key::C);
+        s.left  = keys.test(Key::A) || keys.test(Key::Left);
+        s.right = keys.test(Key::D) || keys.test(Key::Right);
+        s.up    = keys.test(Key::W) || keys.test(Key::Up);
+        s.down  = keys.test(Key::S) || keys.test(Key::Down);
+        s.jump  = keys.test(Key::Space) || keys.test(Key::Z);
+        s.dash  = keys.test(Key::LShift) || keys.test(Key::C);
         return s;
     }
 
