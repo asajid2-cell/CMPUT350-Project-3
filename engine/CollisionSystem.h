@@ -39,13 +39,15 @@ const float kStarBounceDamping = 0.72f;
 // Below this speed a bouncing object stops instead of jittering against the wall forever.
 const float kStarRestSpeed = 0.35f;
 
-// Runs after movement, so every box is already at its new position. Two passes:
-
-//   1. resolve  -- every dynamic collider against every static collider; the moving one is pushed
+// Runs after movement, so every box is already at its new position. Three passes:
+//
+//   1. statics  -- every dynamic collider against every static collider; the moving one is pushed
 //                  back out along the shallower overlap axis and its side flags are set for the
 //                  next frame.
-//   2. collect  -- every star overlapping the player is removed and its value added to the score.
-
+//   2. damage   -- a zombie that reaches the player costs a life and the player respawns.
+//   3. pairs    -- the dynamic pairs. A bullet and a zombie cancel and score; everything else
+//                  trades velocity and rebounds.
+//
 // Resolution is O(dynamic * static) on purpose. The level has a fixed set of static tiles and only a
 // handful of dynamic entities, so a broad phase would cost more than it saves.
 template <typename... Components>
@@ -62,7 +64,6 @@ public:
         ResolveStatics(engine, entities);
         ResolvePlayerZombie(engine, entities);
         ResolveDynamicPairs(entities);
-        //CollectStars(engine, entities);
 
         return kContinue;
     }
@@ -106,6 +107,17 @@ private:
 
     }
     }   
+
+    // Add the points for a kill to the score holder, if there is one.
+    static void AwardKill(EntityManager<Components...>& entities) {
+        for (const Entity& entity : entities) {
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (!entities.template HasComponent<ScoreComponent>(id)) continue;
+            entities.template GetComponent<ScoreComponent>(id).score += kScorePoints;
+            return;
+        }
+    }
 
     // A zombie that reaches the player costs a life. The player goes back to the spot stored on its
     // RespawnComponent and the zombie is removed, so one contact costs exactly one life instead of
@@ -243,14 +255,17 @@ private:
 
                 if ((aTag == CollisionComponent::ZOMBIE) && (bTag == CollisionComponent::ZOMBIE)) continue;
 
-                // Toching the player is damage, not a bounce; ResolvePlayerZombie handles it, and
+                // Reaching the player is damage, not a bounce; ResolvePlayerZombie handles it, and
                 // excluding the pair here stops the player being flung off the zombie's velocity.
                 if ((aTag == CollisionComponent::PLAYER && bTag == CollisionComponent::ZOMBIE) ||
                     (aTag == CollisionComponent::ZOMBIE && bTag == CollisionComponent::PLAYER))
                     continue;
 
-                if ((aTag == CollisionComponent::ZOMBIE && bTag == CollisionComponent::BULLET) || 
+                if ((aTag == CollisionComponent::ZOMBIE && bTag == CollisionComponent::BULLET) ||
                     (aTag == CollisionComponent::BULLET && bTag == CollisionComponent::ZOMBIE)) {
+                        // A clean kill is the only way to score: the shot and the zombie both go,
+                        // and the kill is worth kScorePoints.
+                        AwardKill(entities);
                         RemoveQueue.push_back(aID);
                         RemoveQueue.push_back((bID));
                         // WARNING: this might end up holding duplicate entity ID's if an entity has multiple collisions
@@ -307,69 +322,6 @@ private:
 
     }
 
-    // A star is a dynamic collider that moves and is not the player: the player owns an InputComponent,
-    // a star owns a MovementComponent. The score holder is the one entity with a ScoreComponent and no
-    // collider, so a star carries no score of its own -- every star is worth kScorePoints.
-    static void CollectStars(EngineView<Components...>* engine,
-                             EntityManager<Components...>& entities) {
-        std::vector<EntityID> collected;
-
-        // Find the score holder once, outside the loop.
-        EntityID holder = std::numeric_limits<EntityID>::max();
-        for (const Entity& entity : entities) {
-            const EntityID id = entity.GetID();
-            if (!entities.IsValid(id)) continue;
-            if (!entities.template HasComponent<ScoreComponent>(id)) continue;
-            if (entities.template HasComponent<CollisionComponent>(id)) continue;
-            holder = id;
-            break;
-        }
-        if (holder == std::numeric_limits<EntityID>::max()) return;
-
-        for (const Entity& starEntity : entities) {
-            const EntityID starID = starEntity.GetID();
-            if (starID == holder) continue;
-            if (!entities.IsValid(starID)) continue;
-            if (!entities.template HasComponent<CollisionComponent>(starID)) continue;
-            if (!entities.template HasComponent<LocationComponent>(starID)) continue;
-            if (!entities.template HasComponent<MovementComponent>(starID)) continue;
-
-            const auto& starCol = entities.template GetComponent<CollisionComponent>(starID);
-            if (starCol.staticEntity) continue;
-
-            const auto& starLoc = entities.template GetComponent<LocationComponent>(starID);
-            const Rect starBox = CollisionUtil::WorldBox(starCol, starLoc);
-
-            // Only the player collects: an entity with an InputComponent.
-            for (const Entity& otherEntity : entities) {
-                const EntityID otherID = otherEntity.GetID();
-                if (otherID == starID) continue;
-                if (!entities.IsValid(otherID)) continue;
-                if (!entities.template HasComponent<InputComponent>(otherID)) continue;
-                if (!entities.template HasComponent<CollisionComponent>(otherID)) continue;
-                if (!entities.template HasComponent<LocationComponent>(otherID)) continue;
-
-                const auto& otherCol = entities.template GetComponent<CollisionComponent>(otherID);
-                const auto& otherLoc = entities.template GetComponent<LocationComponent>(otherID);
-                if (!CollisionUtil::Overlaps(starBox, CollisionUtil::WorldBox(otherCol, otherLoc)))
-                    continue;
-
-                entities.template GetComponent<ScoreComponent>(holder).score += kScorePoints;
-                Play(engine, SoundName::kStar);
-                collected.push_back(starID);
-                break;
-            }
-        }
-
-        // Removal happens after the scan, never during it: RemoveEntity frees a slot and could hand
-        // the same slot straight back to the next caller.
-        for (EntityID id : collected) entities.RemoveEntity(id);
-    }
-
-    // Kick the camera opposite the motion, scaled by how fast we were going into the contact, so a
-    // slow walk is a nudge and a dash into a wall is a real jolt. `hitVelocity` is the velocity from
-    // before the resolve: by now the collision axis has been zeroed, and reading it here would always
-    // measure zero and shake nothing.
     static void AddShake(EntityManager<Components...>& entities, EntityID mover,
                          const Point2D& hitVelocity) {
         if (!entities.template HasComponent<MovementComponent>(mover)) return;

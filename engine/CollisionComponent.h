@@ -17,12 +17,15 @@ namespace ECSEngine {
 // systems that run earlier in the next frame (input, gravity), which is why they describe the
 // previous frame rather than the current one.
 struct CollisionComponent {
-    uint8_t staticEntity : 1;  // 1 = never moves; other colliders are resolved against it
-    uint8_t doesDamage : 1;    // reserved; the platformer has no damage mechanic
-    uint8_t onGround : 1;      // touched a top face last frame
-    uint8_t onCeiling : 1;     // touched a bottom face last frame
-    uint8_t onLeftWall : 1;    // touched a wall on the left last frame
-    uint8_t onRightWall : 1;   // touched a wall on the right last frame
+    // Zero-initialised by default: the flags are bitfields with no implicit initialiser, so a plain
+    // `CollisionComponent c;` would leave staticEntity (and every contact flag) indeterminate. That
+    // is how a spawned bullet could read as a static tile and be skipped by the dynamic passes.
+    uint8_t staticEntity : 1 = 0;  // 1 = never moves; other colliders are resolved against it
+    uint8_t doesDamage : 1 = 0;    // reserved; the platformer has no damage mechanic
+    uint8_t onGround : 1 = 0;      // touched a top face last frame
+    uint8_t onCeiling : 1 = 0;     // touched a bottom face last frame
+    uint8_t onLeftWall : 1 = 0;    // touched a wall on the left last frame
+    uint8_t onRightWall : 1 = 0;   // touched a wall on the right last frame
     Rect collisionBox;         // local box, relative to the entity location
     Rect previousCollisionBox; // world box recorded at the start of the frame
 

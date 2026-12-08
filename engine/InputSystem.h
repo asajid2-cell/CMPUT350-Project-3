@@ -217,7 +217,7 @@ private:
         const Vector2D bulletSize{5.0f,5.0f};
         LocationComponent bulletLocation = entityManager.template GetComponent<LocationComponent>(ID);
         bulletLocation.loc += {0.0f, 10.0f};//(Point2D{rect.width, rect.height} / 2.0f);
-        CollisionComponent bulletCollision;
+        CollisionComponent bulletCollision{};
         bulletCollision.mTag = CollisionComponent::BULLET;
         bulletCollision.staticEntity = false;
         bulletCollision.doesDamage = true;

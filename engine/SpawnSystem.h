@@ -104,7 +104,7 @@ public:
             SpriteComponent zombieSprite{zombieAnimations.GetStationarySprite(),
                                        {{0.0f, 0.0f}, kZombieSizeX, kZombieSizeY}, true,
                                        kStarLayer, {}};
-            CollisionComponent zombieCollision;
+            CollisionComponent zombieCollision{};
             zombieCollision.mTag = CollisionComponent::CollisionTag::ZOMBIE;
             GravityComponent playerGravity{{0.0f, 1.0f}};
             zombieCollision.collisionBox = {{0.0f, 0.0f}, kZombieSizeX, kZombieSizeY};
