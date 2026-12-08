@@ -120,7 +120,7 @@ public:
                 // bleeds the speed off instead of stopping dead, which is what makes the movement
                 // feel like a ramp rather than a toggle. Air speed is capped lower than ground
                 // speed, so a jump covers less ground than the run that launched it.
-                const float maxSpeed = onGround ? kMaxRunVelocity : kMaxAirVelocity;
+                const float maxSpeed = onGround ? movement.maxRunVelocity : movement.maxAirVelocity;
                 if (state.left && !state.right) {
                     vx = std::max(vx - accel, -maxSpeed);
                 } else if (state.right && !state.left) {

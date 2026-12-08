@@ -20,7 +20,7 @@ class AISystem : public System<Components...> {
     };
 
     TileLoc PositionToTile(const Point2D& position) const {
-        const auto tileSizes = Point2D{collisionTiles->tileSizex, collisionTiles->tileSizey};
+        const auto tileSizes = Point2D{static_cast<float>(collisionTiles->tileSizex), static_cast<float>(collisionTiles->tileSizey)};
         const Point2D tilePosition = position / tileSizes;
         return TileLoc{.x = static_cast<int>(tilePosition.x), .y = static_cast<int>(tilePosition.y)};
         // WARNING: Possible narrowing conversion from float to int.
@@ -39,14 +39,13 @@ public:
         return name;
     }
 
-    explicit AISystem(std::unique_ptr<Matrix<bool>>&  m, const EntityID& playerID) : collisionTiles(std::move(m)), playerID(playerID) {}
+    explicit AISystem(std::unique_ptr<Matrix<bool>>  m, const EntityID& playerID) : collisionTiles(std::move(m)), playerID(playerID) {}
 
-    tSystemReturn Run(EngineView<Components...>* engine, SceneView<Components...>* scene) override {
+    tSystemReturn Run([[maybe_unused]] EngineView<Components...>* engine, SceneView<Components...>* scene) override {
 
         auto& entityManager = scene->GetEntityManager();
 
         const auto playerLoc = entityManager.template GetComponent<LocationComponent>(playerID).loc;
-        const auto playerTileLoc = PositionToTile(playerLoc);
 
         for (auto& entity : entityManager) {
             const EntityID entityID = entity.GetID();
@@ -58,19 +57,19 @@ public:
             const Point2D& zombieLoc = entityManager.template GetComponent<LocationComponent>(entityID).loc;
             const TileLoc zombieTileLoc = PositionToTile(zombieLoc);
 
-            const auto tileLocDiff = zombieTileLoc.x - playerLoc.x;
             int offset = 0;
             auto keyCode = Key::ScanCount;
             if (zombieLoc.x > playerLoc.x) { // i.e. if player is to the left of the zombie
                 offset = -1;
                 keyCode = LEFT_BIND;
-            } else if (zombieLoc.x < playerLoc.x) { // i.e. if player is to the right of the zombie
+            } else if (zombieLoc.x < playerLoc.x) { // ie. if player is to the right of the zombie
                 offset = 1;
                 keyCode = RIGHT_BIND;
             }
 
             const auto zombieTileSizeY = static_cast<int>(std::ceil(zombieCol.collisionBox.height / static_cast<float>(collisionTiles->tileSizey)));
             const TileLoc immediateTile{.x = zombieTileLoc.x + offset,.y = zombieTileLoc.y + zombieTileSizeY};
+            // Have to get the tile coordinates of the floor that the zombie is standing on
 
             InputComponent& zombieComponent = entityManager.template GetComponent<InputComponent>(entityID);
             if (offset != 0 && ValidPosition(immediateTile) && (*collisionTiles)(immediateTile.y, immediateTile.x)) {

@@ -1,15 +1,19 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
-#include <cassert>
 #include <memory>
 #include <optional>
-#include <string>
+#include <regex>
 #include <sstream>
+#include <string>
 #include <regex>
 #include <system_error>
 #include <unordered_map>
 #include <vector>
+
+#include "../cmake-build-debug/_deps/harfbuzz-src/src/hb-cplusplus.hh"
+#include "AnimationComponent.h"
+#include "AISystem.h"
 #include "CameraSystem.h"
 #include "CollisionComponent.h"
 #include "CollisionLateSystem.h"
@@ -18,12 +22,6 @@
 #include "ECSEngine.h"
 #include "EnemyMovementSystem.h"
 #include "EntityManager.h"
-#include "AnimationComponent.h"
-
-
-#include "EnemyMovementSystem.h"
-
-
 #include "EntitySpecs.h"
 #include "GravitySystem.h"
 #include "HitFlashComponent.h"
@@ -35,6 +33,8 @@
 #include "ParticleComponent.h"
 #include "ParticleSystem.h"
 #include "MathUtil.h"
+#include "Matrix.h"
+#include "MovementAnimationSystem.h"
 #include "MovementSystem.h"
 #include "ScoreComponent.h"
 #include "ScoreSystem.h"
@@ -44,6 +44,7 @@
 #include "SpriteComponent.h"
 #include "SpriteManager.h"
 #include "SpriteSystem.h"
+#include <memory>
 #include "MovementAnimationSystem.h"
 #include <SFML/Graphics/Color.hpp>
 #include <SFML/Graphics/Texture.hpp>
@@ -141,9 +142,79 @@ const sf::Color kSkyColour(180, 132, 0);
         ECSEngine::ParticleComponent, ECSEngine::ParticleStylesComponent
 using Engine = ECSEngine::ECSEngine<COMPONENTS>;
 
+// Given an NxM map of tiles. A TileMatrix is an NxM matrix of bits. Where a given matrix entry is 1 if its corresponding tile has a collision component
+// And zero otherwise. This matrix is needed by and passed to the AISystem, which uses this matrix to see if a zombie is close to the edge of its platform
+ std::unique_ptr<Matrix<bool>> GetTileMatrix(const std::string& path, const std::string& file) {
+      std::fstream fs;
+    fs.open(std::filesystem::path{path} / std::filesystem::path{file}, std::fstream::in);
+    assert(!fs.fail());
+    std::string line;
+
+    std::getline(fs, line);
+    // Trim a trailing carriage return before reading the dictionary digit. The map files are kept
+    // LF in the repo (.gitattributes), but one edited on Windows can pick up CRLF, and the CR makes
+    // the digit stop being the last character, so the load below would fail.
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const bool hasBounds = line.back() == '2';
+    assert(hasBounds);
+
+
+    std::getline(fs, line);
+    while(line.substr(0,3) != "map") std::getline(fs, line);
+
+
+    std::array<float, 6> pts = {};
+    std::string placeholder;
+    std::stringstream l{line};
+    size_t i = 0;
+    while (l >> placeholder) {
+        try {
+            pts[i] = std::stof(placeholder);
+            ++i;
+        } catch (...) {
+            // The line is "map origin 0 0 tile 64 64 size 32 12": the words are not numbers, so they
+            // throw and are skipped. Only the six numeric fields are kept, in order.
+        }
+    }
+
+    assert(i == 6);
+
+    auto tileSizeX = static_cast<int>(pts[2]);
+    auto tileSizeY = static_cast<int>(pts[3]);
+
+    auto tileCountX = static_cast<int>(pts[4]);
+    auto tileCountY = static_cast<int>(pts[5]);
+
+    std::unique_ptr<Matrix<bool>> Tiles(std::make_unique<Matrix<bool>>(tileCountY, tileCountX, tileSizeX, tileSizeY, false));
+
+     auto NoCollision = [](const char& symbol) -> bool {
+         return symbol == '.' || symbol == 'S'; // Spawners have no collision.
+     };
+    for (size_t row = 0; row < static_cast<size_t>(pts[5]); ++row) {
+        std::getline(fs, line);
+        // Same CRLF trim as above: a carriage return would make the row one character too long.
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        assert(line.size() == static_cast<size_t>(pts[4]));
+
+        for (size_t col = 0; col < static_cast<size_t>(pts[4]); ++col) {
+            const char symbol = line[col];
+            // A '.' or an undefined character is not in the dictionary, so nothing is placed there.
+             if (!NoCollision(symbol)) (*Tiles)(row,col) = true;
+
+
+
+
+
+
+        }
+    } return Tiles;
+
+ }
+
 // Loads one .map file into the engine. A dictionary of 1 is sprites only (the sky layer); 2 adds a
 // collision box per sprite (the world). Every grid cell becomes an entity at its world position,
 // and the spawner symbol S gets a SpawnComponent instead of a collider.
+
 void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<COMPONENTS>& entityManager,
              const std::string& path, const std::string& file, int layer, float parallax = 1.0f,
              char onlySymbol = '\0') {
@@ -218,9 +289,9 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
 
     assert(i == 6);
 
+
     ECSEngine::Point2D origin{pts[0], pts[1]};
     float scale = pts[2]; // WARNING: assuming that given tile <width> <height>, <width> = <height>. Because our scaling doest change between x adn y
-    ECSEngine::Point2D worldSize{pts[4], pts[5]};
 
     
     for (size_t row = 0; row < static_cast<size_t>(pts[5]); ++row) {
@@ -285,6 +356,8 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
                 collision.collisionBox = {info->offset, info->width, info->height};
                 entityManager.template AddComponent<ECSEngine::CollisionComponent>(id, collision);
             }
+
+
         }
     }
 
@@ -518,6 +591,7 @@ int main(int argc, char* argv[]) {
     sm.AddSystem(std::make_unique<ECSEngine::SpriteSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpawnSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::EnemyMovementSystem<COMPONENTS>>());
+    sm.AddSystem(std::make_unique<ECSEngine::AISystem<COMPONENTS>>(GetTileMatrix(gResourcePath, "world.map"), player));
 
     engine.AddScene(gameplay);
     engine.Run();
