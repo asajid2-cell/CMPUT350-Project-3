@@ -23,6 +23,15 @@ struct CameraComponent {
     Rect hardExclusion;  // screen-space area the camera must stay out of
     Rect softExclusion;  // screen-space area the camera may enter but scrolls out of
     float speed;         // follow multiplier; 1 is the normal track
+
+    // Vertical follow. The camera aims its centre this many world units below the followed entity's
+    // origin, so the ground the player is over sits lower on screen and stays in view when they are
+    // up on a platform. The result is clamped to [minCenterY, maxCenterY] so the view never leaves
+    // the level and shows empty space above the sky or below the floor. With the defaults (bias 0,
+    // no bounds) the camera sits exactly on the followed entity, which is the old behaviour.
+    float lookDownBias = 0.0f;
+    float minCenterY = -1.0e9f;
+    float maxCenterY = 1.0e9f;
 };
 
 // Ties a camera to the entity it follows. The system looks the target up by id each frame, so the

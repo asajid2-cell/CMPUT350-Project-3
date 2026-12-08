@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string>
 
 #include "MathUtil.h"
@@ -44,6 +45,11 @@ public:
     // window, which drops the cap to uncapped, so it has to be re-applied afterwards.
     void SetFramerateLimit(unsigned int limit);
 
+    // Reset the render view to match the window's current pixel size, so world coordinates map 1:1
+    // after the window is resized or recreated (fullscreen toggle, maximize button). Without this the
+    // stale view stretches the scene across the new framebuffer.
+    void SyncViewToWindow();
+
     // Puts worldPt at screenPt by moving the view centre.
     void SetCamera(const Point2D& worldPt, const Point2D& screenPt);
 
@@ -86,7 +92,11 @@ private:
     std::string mTitle;
     sf::Vector2u mWindowedSize;
     bool mFullscreen = false;
-    unsigned int mFramerateLimit = 0;  // 0 = uncapped; re-applied after the window is recreated
+    // The cap lives behind a shared_ptr because every scene holds a COPY of this manager but they all
+    // drive one window. A plain member meant the gameplay scene's SetFramerateLimit(30) was invisible
+    // to the engine's own copy, so a fullscreen toggle re-applied 0 and the per-frame game raced
+    // uncapped. Shared, every copy sees the same cap. 0 = uncapped.
+    std::shared_ptr<unsigned int> mFramerateLimit = std::make_shared<unsigned int>(0);
 };
 
 }  // namespace ECSEngine

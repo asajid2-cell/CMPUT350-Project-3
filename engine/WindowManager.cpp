@@ -44,14 +44,28 @@ void WindowManager::ToggleFullscreen() {
     // makes the window borderless, so the style is the same in both directions.
     const sf::VideoMode mode(target, sf::VideoMode::getDesktopMode().bitsPerPixel);
     mWindow->create(mode, mTitle, sf::Style::Default, state);
-    if (mFramerateLimit > 0) mWindow->setFramerateLimit(mFramerateLimit);
+    if (*mFramerateLimit > 0) mWindow->setFramerateLimit(*mFramerateLimit);
+    // Recreating the window leaves a default view sized to the new window, but pin it explicitly so
+    // the world is drawn 1:1 into the new back buffer at the toggled size rather than through a stale
+    // view - the "fullscreen looks stretched / half the screen is missing" bug.
+    SyncViewToWindow();
 
     mFullscreen = !mFullscreen;
 }
 
 void WindowManager::SetFramerateLimit(unsigned int limit) {
-    mFramerateLimit = limit;
+    *mFramerateLimit = limit;
     mWindow->setFramerateLimit(limit);
+}
+
+void WindowManager::SyncViewToWindow() {
+    // A view equal to the window's pixel size draws world coordinates 1:1 into the window, which is
+    // exactly what the world-to-window math here assumes (world units per pixel, origin top-left).
+    // SFML does not resize the view for us when the window changes size, so we do it whenever the
+    // window is resized or recreated; otherwise the scene is stretched and offset across the framebuffer.
+    const sf::Vector2u size = mWindow->getSize();
+    mWindow->setView(sf::View(sf::FloatRect({0.0f, 0.0f},
+                                            {static_cast<float>(size.x), static_cast<float>(size.y)})));
 }
 
 Rect WindowManager::GetWindowBounds() const {

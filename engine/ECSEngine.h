@@ -322,6 +322,11 @@ bool ECSEngine<Components...>::ProcessEvents() {
             // at that instant never gets its KeyReleased. Drop everything here or the game keeps
             // running on the last held keys while the player is away -- the looped input.
             ReleaseAllKeys();
+        } else if (event->is<sf::Event::Resized>()) {
+            // The OS resized the window (maximize button, edge drag). SFML keeps the old view size,
+            // which stretches the scene across the new framebuffer and pushes half of it off-screen.
+            // Re-lock the view to the new window size so world pixels draw 1:1.
+            mWindowManager.SyncViewToWindow();
         } else if (event->is<sf::Event::MouseLeft>()) {
             // The mouse leaving the window sends no MouseButtonReleased for a button held as it
             // leaves, so the click flag would stay latched and the player would keep firing on the

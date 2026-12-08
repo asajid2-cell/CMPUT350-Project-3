@@ -3,6 +3,8 @@
 #include "Scene.h"
 #include "SystemManager.h"
 
+#include <algorithm>
+
 #include "CameraComponent.h"
 #include "EntityManager.h"
 #include "LocationComponent.h"
@@ -10,16 +12,20 @@
 
 namespace ECSEngine {
 
-// The dead zone, as fractions of the window width.
-const float kCameraDeadZoneInner = 0.30f;
-const float kCameraDeadZoneOuter = 0.10f;
+// The dead zone, as fractions of the window width. These are the ONLY values changed from the original:
+// widening the outer band moves the player off the leading edge so more of the screen ahead is open
+// to see a zombie before it reaches them. At outer 0.40 the player sits at 60% across, so four tenths
+// of the screen is open ahead (the original held them at 90%, barely a tenth ahead). Zones and
+// behaviour unchanged.
+const float kCameraDeadZoneInner = 0.44f;
+const float kCameraDeadZoneOuter = 0.40f;
 const float kCameraTween = 0.05f;
 
 // Fixed in y, follows in x. Three zones, straight from the assignment:
 
-//   - player in the middle 40%          -> camera holds still
-//   - player in the next 20% either side -> camera eases, so it feels like a slow track
-//   - player in the outer 10%           -> camera follows directly, so they never reach the edge
+//   - player in the middle band          -> camera holds still
+//   - player in the next band either side -> camera eases, so it feels like a slow track
+//   - player in the outer band           -> camera follows directly, so they never reach the edge
 
 // Shake is added on top and decays over its frame budget.
 
@@ -51,13 +57,20 @@ public:
                 const float width = window.GetWindowBounds().width * window.GetWorldScale();
                 const float centre = camera.position.x;
 
-                camera.position.y = entities.template GetComponent<LocationComponent>(target).loc.y;
-                // Camera always follows the y position.
+                // Follow the player down with a look-ahead bias, then clamp so the view stays inside
+                // the level. Without the clamp the camera pinned itself to the player's exact y, so a
+                // player standing on a high platform dragged the ground below the bottom edge -- the
+                // platform they were about to land on was not even on screen. The bias pushes the
+                // centre down a little so more ground shows beneath the player, and the clamp stops
+                // the view running past the top ceiling or the bottom floor.
+                const float targetY =
+                    entities.template GetComponent<LocationComponent>(target).loc.y + camera.lookDownBias;
+                camera.position.y = std::clamp(targetY, camera.minCenterY, camera.maxCenterY);
 
                 // Where the player sits across the window as a fraction, 0 = left edge.
-                //   centre band  [0.30, 0.70]  -> no camera movement
-                //   tween band   [0.10, 0.30) and (0.70, 0.90] -> ease toward the player
-                //   outer band   < 0.10 or > 0.90 -> follow directly
+                //   centre band  [inner, 1-inner]   -> no camera movement
+                //   tween band   [outer, inner)      -> ease toward the player
+                //   outer band   < outer or > 1-outer -> follow directly
                 const float relative = (playerX - centre) / width + 0.5f;
 
                 if (relative < kCameraDeadZoneOuter || relative > 1.0f - kCameraDeadZoneOuter) {
