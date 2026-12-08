@@ -23,7 +23,7 @@ constexpr float kBossHalf = 80.0f;
 
 // The layer boss shots are drawn on. The sprite batcher groups by layer, so this just needs to be
 // one the arena uses; it matches the player/bullet layer so shots sit with the action.
-constexpr int kLayerBossShot = 4;
+constexpr int kLayerBossShot = 5;
 
 // The nemesis brain. It drives one boss entity through a telegraph -> attack -> recover loop, with
 // the attack it chooses shaped by the player's profile, its aim led by the movement predictor, and
