@@ -30,6 +30,10 @@ public:
         int flags = 0;
         int flagsTotal = 0;
         float secondsUsed = 0.0f;
+        // When set, this card is the nemesis outcome rather than the level run: the title and body
+        // change to the boss fight, so the arena can reuse the same scene.
+        bool nemesis = false;
+        int nemesisHits = 0;  // hits the boss landed, for a "it beat you N times" line
     };
 
     using OnRestart = std::function<std::shared_ptr<SceneView<Components...>>(EngineView<Components...>*)>;
@@ -52,17 +56,28 @@ public:
         DrawPanel(window, card, sf::Color(20, 14, 8, 220));
 
         const sf::Color title = mResult.won ? sf::Color(255, 224, 120) : sf::Color(230, 90, 80);
-        DrawText(window, mBigFont, {mResult.won ? "YOU ESCAPED" : "YOU DIED", 0.0f, 195.0f, 52,
-                                    title, true});
+        const std::string heading = mResult.nemesis
+                                        ? (mResult.won ? "NEMESIS FELLED" : "THE RIVAL PREVAILS")
+                                        : (mResult.won ? "YOU ESCAPED" : "YOU DIED");
+        DrawText(window, mBigFont, {heading, 0.0f, 195.0f, 52, title, true});
 
-        // The kill line reads as progress even on a loss, so a run never feels empty.
-        const std::string kills = "Kills  " + std::to_string(mResult.kills) + " / " +
-                                  std::to_string(mResult.quota);
-        DrawText(window, mFont, {kills, 0.0f, 280.0f, 26, sf::Color(235, 225, 205), true});
+        // The kill line reads as progress even on a loss, so a level run never feels empty. The
+        // nemesis card has no kill quota, so it shows how many hits the boss landed instead.
+        if (!mResult.nemesis) {
+            const std::string kills = "Kills  " + std::to_string(mResult.kills) + " / " +
+                                      std::to_string(mResult.quota);
+            DrawText(window, mFont, {kills, 0.0f, 280.0f, 26, sf::Color(235, 225, 205), true});
+        }
 
-        const std::string flags = "Flags  " + std::to_string(mResult.flags) + " / " +
-                                  std::to_string(mResult.flagsTotal);
-        DrawText(window, mFont, {flags, 0.0f, 320.0f, 26, sf::Color(235, 225, 205), true});
+        if (mResult.nemesis) {
+            const std::string hits = "It landed " + std::to_string(mResult.nemesisHits) +
+                                     (mResult.nemesisHits == 1 ? " hit" : " hits");
+            DrawText(window, mFont, {hits, 0.0f, 320.0f, 26, sf::Color(235, 225, 205), true});
+        } else {
+            const std::string flags = "Flags  " + std::to_string(mResult.flags) + " / " +
+                                      std::to_string(mResult.flagsTotal);
+            DrawText(window, mFont, {flags, 0.0f, 320.0f, 26, sf::Color(235, 225, 205), true});
+        }
 
         // PERFECT only when every flag was taken and the run was won -- a reason to replay.
         if (mResult.won && mResult.flagsTotal > 0 && mResult.flags == mResult.flagsTotal)

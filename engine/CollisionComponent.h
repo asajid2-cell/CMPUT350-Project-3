@@ -21,7 +21,8 @@ struct CollisionComponent {
     // `CollisionComponent c;` would leave staticEntity (and every contact flag) indeterminate. That
     // is how a spawned bullet could read as a static tile and be skipped by the dynamic passes.
     uint8_t staticEntity : 1 = 0;  // 1 = never moves; other colliders are resolved against it
-    uint8_t doesDamage : 1 = 0;    // reserved; the platformer has no damage mechanic
+    uint8_t doesDamage : 1 = 0;    // 1 = a projectile that means harm (the nemesis's shots)
+    uint8_t hostile : 1 = 0;       // 1 = a BULLET that damages the player (not the player's own)
     uint8_t hazard : 1 = 0;        // 1 = anything that touches it dies (spikes)
     uint8_t onGround : 1 = 0;      // touched a top face last frame
     uint8_t onCeiling : 1 = 0;     // touched a bottom face last frame
@@ -37,6 +38,7 @@ struct CollisionComponent {
         FLAG,       // an optional pickup; touching it collects it
         EXIT,       // the level's goal marker; the run rules read its position
         CHECKPOINT,  // a respawn point; touching it moves the player's respawn there
+        BOSS,       // the nemesis: takes bullet damage and hits the player, but is not culled
         UNSPECIFIED,
     };
 

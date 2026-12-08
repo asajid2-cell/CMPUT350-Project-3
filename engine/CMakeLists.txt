@@ -43,6 +43,7 @@ set(ECS_COMPONENT_FILES
     HitFlashComponent.h
     ParticleComponent.h
     ProgressComponent.h
+    NemesisComponent.h
 )
 
 set(ECS_SYSTEM_FILES
@@ -69,6 +70,10 @@ set(ECS_SYSTEM_FILES
     MovementPredictor.h
     AISystem.h
     Matrix.h
+    ProfileSystem.h
+    NemesisSystem.h
+    NemesisHudSystem.h
+    NemesisArenaSystem.h
 )
 
 set(ECS_MANAGER_FILES

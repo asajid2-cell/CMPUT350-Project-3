@@ -22,6 +22,7 @@
 #include "SpriteComponent.h"
 #include "LocationComponent.h"
 #include "MathUtil.h"
+#include "NemesisComponent.h"
 #include "ScoreComponent.h"
 #include "SoundManager.h"
 #include "SoundNames.h"
@@ -75,11 +76,13 @@ public:
 
         ResolveStatics(engine, entities, effects);
         ResolveHazards(entities, effects);
+        ResolvePlayerShots(entities, effects);
         ResolvePlayerZombie(engine, entities, effects);
         ResolvePlayerCheckPoint(engine,entities);
         ResolveDynamicPairs(entities, effects);
         CollectFlags(entities, effects);
         CullFallen(scene, entities);
+        CullStrayShots(scene, entities);
         FlushEffects(entities, effects);
 
         return kContinue;
@@ -216,6 +219,7 @@ private:
             switch(mover.mTag) {
                 case CollisionComponent::CollisionTag::PLAYER:
                 case CollisionComponent::CollisionTag::ZOMBIE:
+                case CollisionComponent::CollisionTag::BOSS:
                     ResolveHumanStaticCollision(moverID,entities, engine, effects);
                     break;
                 case CollisionComponent::CollisionTag::BULLET:
@@ -246,11 +250,42 @@ private:
             if (!entities.template HasComponent<CollisionComponent>(id)) continue;
             if (!entities.template HasComponent<LocationComponent>(id)) continue;
             if (entities.template GetComponent<CollisionComponent>(id).staticEntity) continue;
-            // Never the player. Zombies carry an InputComponent too, so the PLAYER tag is the test.
-            if (entities.template GetComponent<CollisionComponent>(id).mTag ==
-                CollisionComponent::CollisionTag::PLAYER) continue;
+            // Never the player, and never the boss: the player because a death is a respawn, the boss
+            // because when it is knocked off the arena it must stay for the fight to continue.
+            const auto tag = entities.template GetComponent<CollisionComponent>(id).mTag;
+            if (tag == CollisionComponent::CollisionTag::PLAYER ||
+                tag == CollisionComponent::CollisionTag::BOSS)
+                continue;
 
             if (entities.template GetComponent<LocationComponent>(id).loc.y > fallLimit)
+                gone.push_back(id);
+        }
+        for (EntityID id : gone) KillSpawned(entities, id);
+    }
+
+    // A boss shot that flies up or sideways off the arena never falls, so CullFallen never sees it and
+    // it would live forever, slowly filling the entity list. Remove any projectile that has left the
+    // window by more than a screen on any side. Screens are measured from the camera so this works at
+    // any scroll or zoom, and only BULLETs are swept - the player and boss are never removed here.
+    static void CullStrayShots(SceneView<Components...>* scene, EntityManager<Components...>& entities) {
+        const auto& window = scene->GetWindowManager();
+        const Point2D centre = window.GetWorldCenter();
+        const float halfW = window.GetWindowBounds().width * window.GetWorldScale() * 0.5f;
+        const float halfH = window.GetWindowBounds().height * window.GetWorldScale() * 0.5f;
+        const float margin = 1024.0f;  // a full screen of slack before a shot is considered lost
+
+        std::vector<EntityID> gone;
+        for (const Entity& entity : entities) {
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (!entities.template HasComponent<CollisionComponent>(id)) continue;
+            if (!entities.template HasComponent<LocationComponent>(id)) continue;
+            if (entities.template GetComponent<CollisionComponent>(id).mTag !=
+                CollisionComponent::CollisionTag::BULLET)
+                continue;
+            const Point2D loc = entities.template GetComponent<LocationComponent>(id).loc;
+            if (loc.x < centre.x - halfW - margin || loc.x > centre.x + halfW + margin ||
+                loc.y < centre.y - halfH - margin || loc.y > centre.y + halfH + margin)
                 gone.push_back(id);
         }
         for (EntityID id : gone) KillSpawned(entities, id);
@@ -439,6 +474,61 @@ private:
         entities.RemoveEntity(id);
     }
 
+    // A hostile projectile that reaches the player costs a life and is spent, the same one-shot rule
+    // a zombie contact follows. Only BULLETs flagged hostile hurt: the player's own shots carry the
+    // BULLET tag but are never hostile, so they pass through the player untouched.
+    static void ResolvePlayerShots(EntityManager<Components...>& entities,
+                                   std::vector<PendingEffect>& effects) {
+        constexpr EntityID kNone = std::numeric_limits<EntityID>::max();
+        EntityID playerID = kNone, livesID = kNone;
+        for (const Entity& entity : entities) {
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (entities.template HasComponent<CollisionComponent>(id) &&
+                entities.template GetComponent<CollisionComponent>(id).mTag ==
+                    CollisionComponent::CollisionTag::PLAYER)
+                playerID = id;
+            if (entities.template HasComponent<LivesComponent>(id)) livesID = id;
+        }
+        if (playerID == kNone || livesID == kNone) return;
+        if (entities.template GetComponent<LivesComponent>(livesID).gameOver) return;
+        if (!entities.template HasComponent<LocationComponent>(playerID)) return;
+
+        const Rect playerBox = CollisionUtil::WorldBox(
+            entities.template GetComponent<CollisionComponent>(playerID),
+            entities.template GetComponent<LocationComponent>(playerID));
+
+        EntityID hitShot = kNone;
+        for (const Entity& entity : entities) {
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (id == playerID) continue;
+            if (!entities.template HasComponent<CollisionComponent>(id)) continue;
+            if (!entities.template HasComponent<LocationComponent>(id)) continue;
+            const auto& col = entities.template GetComponent<CollisionComponent>(id);
+            if (col.mTag != CollisionComponent::CollisionTag::BULLET || !col.hostile) continue;
+            const Rect shotBox = CollisionUtil::WorldBox(
+                col, entities.template GetComponent<LocationComponent>(id));
+            if (CollisionUtil::Overlaps(playerBox, shotBox)) {
+                hitShot = id;
+                break;  // one hit per frame
+            }
+        }
+        if (hitShot == kNone) return;
+
+        Emit(effects, Effect::Blood, CentreOf(entities, playerID));
+        // Credit the boss with the hit it landed, the same counter body contact feeds. This is what
+        // drives its enrage and what the loss card reports back to the player.
+        for (const Entity& entity : entities) {
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (entities.template HasComponent<NemesisComponent>(id))
+                ++entities.template GetComponent<NemesisComponent>(id).hitsLanded;
+        }
+        KillSpawned(entities, hitShot);
+        LoseLife(entities);
+    }
+
     // A zombie that reaches the player costs a life. The player goes back to the spot stored on its
     // RespawnComponent and the zombie is removed, so one contact costs exactly one life instead of
     // draining every life in the same frame while the two boxes stay overlapped.
@@ -476,7 +566,11 @@ private:
             if (!entities.template HasComponent<CollisionComponent>(id)) continue;
             if (!entities.template HasComponent<LocationComponent>(id)) continue;
             const auto& col = entities.template GetComponent<CollisionComponent>(id);
-            if (col.mTag != CollisionComponent::CollisionTag::ZOMBIE) continue;
+            // A zombie or the boss: both hurt the player on contact. The boss is not removed on the
+            // hit (that would end the fight) - it just costs a life and knocks the player back.
+            if (col.mTag != CollisionComponent::CollisionTag::ZOMBIE &&
+                col.mTag != CollisionComponent::CollisionTag::BOSS)
+                continue;
             if (col.staticEntity) continue;
 
             const Rect zombieBox = CollisionUtil::WorldBox(
@@ -493,7 +587,17 @@ private:
         // The splatter is emitted where the player stood, since the hit is on the player, not the
         // zombie that vanishes.
         Emit(effects, Effect::Blood, CentreOf(entities, playerID));
-        KillSpawned(entities, hitZombie);
+        const auto& hitCol = entities.template GetComponent<CollisionComponent>(hitZombie);
+        const bool isBoss = hitCol.mTag == CollisionComponent::CollisionTag::BOSS;
+        if (isBoss) {
+            // The boss survives contact: it counts a hit landed, which drives its enrage. The two
+            // bodies are separated by LoseLife's respawn teleport just below, so there is no need to
+            // throw the player back here.
+            if (entities.template HasComponent<NemesisComponent>(hitZombie))
+                ++entities.template GetComponent<NemesisComponent>(hitZombie).hitsLanded;
+        } else {
+            KillSpawned(entities, hitZombie);
+        }
         LoseLife(entities);
 
         (void)engine;
@@ -545,9 +649,13 @@ private:
                 if ((aTag == CollisionComponent::ZOMBIE) && (bTag == CollisionComponent::ZOMBIE)) continue;
 
                 // Reaching the player is damage, not a bounce; ResolvePlayerZombie handles it, and
-                // excluding the pair here stops the player being flung off the zombie's velocity.
+                // excluding the pair here stops the player being flung off the zombie's velocity. The
+                // boss is the same: contact costs a life and knocks the player back, it is not a
+                // two-body bounce.
                 if ((aTag == CollisionComponent::PLAYER && bTag == CollisionComponent::ZOMBIE) ||
-                    (aTag == CollisionComponent::ZOMBIE && bTag == CollisionComponent::PLAYER))
+                    (aTag == CollisionComponent::ZOMBIE && bTag == CollisionComponent::PLAYER) ||
+                    (aTag == CollisionComponent::PLAYER && bTag == CollisionComponent::BOSS) ||
+                    (aTag == CollisionComponent::BOSS && bTag == CollisionComponent::PLAYER))
                     continue;
 
                 if ((aTag == CollisionComponent::ZOMBIE && bTag == CollisionComponent::BULLET) ||
@@ -562,6 +670,28 @@ private:
                         RemoveQueue.push_back(aTag == CollisionComponent::ZOMBIE ? aID : bID);
                         RemoveQueue.push_back(aTag == CollisionComponent::BULLET ? aID : bID);
                         continue;
+                }
+
+                // A shot into the boss chips its health; the bullet is spent but the boss stays. This
+                // is the only way to beat the nemesis, so the bullet must not bounce off it. The boss
+                // entity itself is NOT removed here: the arena's rules system reads it at zero health
+                // to decide the fight is won, and it can only do that while the entity still exists.
+                // Health is clamped at zero so it cannot go negative while the card comes up.
+                if ((aTag == CollisionComponent::BOSS && bTag == CollisionComponent::BULLET) ||
+                    (aTag == CollisionComponent::BULLET && bTag == CollisionComponent::BOSS)) {
+                    const EntityID bossID = aTag == CollisionComponent::BOSS ? aID : bID;
+                    const EntityID shotID = aTag == CollisionComponent::BULLET ? aID : bID;
+                    // Only the player's own shots hurt the boss. The boss's hostile shots share the
+                    // BULLET tag, so without this guard its own volley could chip its health if a
+                    // stray shot drifted back through its body.
+                    if (!entities.template GetComponent<CollisionComponent>(shotID).hostile &&
+                        entities.template HasComponent<NemesisComponent>(bossID)) {
+                        auto& nem = entities.template GetComponent<NemesisComponent>(bossID);
+                        nem.health = std::max(0, nem.health - 4);
+                    }
+                    Emit(effects, Effect::Blood, CentreOf(entities, bossID));
+                    RemoveQueue.push_back(shotID);
+                    continue;
                 }
 
                 const Point2D depth = CollisionUtil::Penetration(aBox, bBox);
