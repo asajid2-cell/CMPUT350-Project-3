@@ -83,9 +83,12 @@ public:
             Rect onScreen = sprite.bounds;
             onScreen.topLeft += location;
             if (sprite.worldSpace) {
-                const float parallax = sprite.parallax;
-                onScreen.topLeft.x += window.GetWorldCenter().x * (1.0f - parallax);
-                onScreen.topLeft.y += window.GetWorldCenter().y * (1.0f - parallax);
+                // The parallax term moves the sprite by (1 - factor) of the camera centre, which is
+                // what makes a band below 1.0 lag the play plane. X and Y take their own factor: a
+                // sky band uses parallaxY = 0 so its horizon stays put while the camera follows a
+                // jump, instead of bobbing with the player.
+                onScreen.topLeft.x += window.GetWorldCenter().x * (1.0f - sprite.parallax);
+                onScreen.topLeft.y += window.GetWorldCenter().y * (1.0f - sprite.parallaxY);
                 onScreen = window.WorldToWindow(onScreen);
             }
 

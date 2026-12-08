@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
-#include <cstdio>
 
 #include "SfHelper.h"
 
@@ -194,6 +193,10 @@ void SpriteManager::SyncTexture() {
     const bool uploaded = mTexture.loadFromImage(mAtlasImage);
     assert(uploaded && "SpriteManager::SyncTexture could not upload the atlas");
     (void)uploaded;
+
+    // Nearest-neighbour: the art is pixel art drawn at whole-number scale, so a linear filter would
+    // blur every edge. Every sprite samples this one atlas, so this is the single place it matters.
+    mTexture.setSmooth(false);
 
     // The sprites were built against this same texture object, so its contents changing is enough --
     // there is nothing per-sprite to rebuild.

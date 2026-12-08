@@ -33,6 +33,13 @@ public:
     // This is per-sprite rather than derived from the layer because one level mixes both: the ground
     // and the player share a scroll speed but not a draw order.
     float parallax = 1.0f;
+
+    // The vertical scroll speed, kept separate because the camera follows the player's jumps as well
+    // as their run. A background that scrolled vertically at the same rate as the world would bob up
+    // and down on every jump and the sky would slide out of frame. At 0 the sprite is pinned to a
+    // fixed horizon in world space and only the camera's x moves it; that is what a real parallax sky
+    // does. Defaults to 1.0 so every existing sprite keeps moving with the world in y.
+    float parallaxY = 1.0f;
 };
 
 }  // namespace ECSEngine
