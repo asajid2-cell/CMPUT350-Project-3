@@ -5,18 +5,14 @@
 #include <vector>
 
 #include "CameraComponent.h"
-#include "CollisionComponent.h"
 #include "Entity.h"
 #include "EntityManager.h"
 #include "InputComponent.h"
-#include "LocationComponent.h"
 #include "MathUtil.h"
 #include "Scene.h"
-#include "ScoreComponent.h"
 #include "ShaderManager.h"
 #include "SoundManager.h"
-#include "SpawnComponent.h"
-#include "SpriteComponent.h"
+
 #include "SpriteManager.h"
 #include "SystemManager.h"
 #include "WindowManager.h"

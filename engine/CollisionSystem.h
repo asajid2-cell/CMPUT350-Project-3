@@ -4,6 +4,7 @@
 #include "SystemManager.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -73,9 +74,10 @@ public:
         std::vector<PendingEffect> effects;
 
         ResolveStatics(engine, entities, effects);
-        ResolveHazards(entities, effects);
+        ResolveHazards(entities, effects,engine);
         ResolvePlayerZombie(engine, entities, effects);
-        ResolveDynamicPairs(entities, effects);
+        ResolvePlayerCheckPoint(engine,entities);
+        ResolveDynamicPairs(entities, effects, engine);
         CullFallen(scene, entities);
         FlushEffects(entities, effects);
 
@@ -147,6 +149,51 @@ private:
                              baseSize, styles->layer);
         }
     }
+    // Resolves collision between a HUMAN player and a checkpoint
+    static void ResolvePlayerCheckPoint(EngineView<Components...>* engine, EntityManager<Components...>& entities) {
+        std::vector<EntityID> gone;
+        constexpr EntityID kNone = std::numeric_limits<EntityID>::max();
+        EntityID playerID = kNone;
+
+        for (const Entity& entity : entities) { // finding the ID of the player
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (entities.template HasComponent<CollisionComponent>(id) &&
+                entities.template GetComponent<CollisionComponent>(id).mTag ==
+                    CollisionComponent::CollisionTag::PLAYER) {
+                playerID = id;
+                break;
+            }
+        }
+
+        assert(playerID != kNone && "Unable to find player entity");
+        const auto& playerCol = entities.template GetComponent<CollisionComponent>(playerID);
+        const auto& playerLoc = entities.template GetComponent<LocationComponent>(playerID);
+
+        for (auto& entity : entities) {
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (!entities.template HasComponent<CollisionComponent>(id) ||
+                entities.template GetComponent<CollisionComponent>(id).mTag !=
+                    CollisionComponent::CollisionTag::CHECKPOINT) continue; // iterating through each checkpoint and checking for collision
+            const auto& checkPointCol = entities.template GetComponent<CollisionComponent>(id);
+            const auto& checkPointLoc = entities.template GetComponent<LocationComponent>(id);
+
+            const auto& playerBox = CollisionUtil::WorldBox(playerCol,playerLoc);
+            const auto& checkPointBox = CollisionUtil::WorldBox(checkPointCol,checkPointLoc);
+            if (CollisionUtil::Overlaps(playerBox,checkPointBox)) {
+                entities.template GetComponent<RespawnComponent>(playerID).loc = entities.template GetComponent<RespawnComponent>(id).loc;
+                entities.RemoveEntity(id);
+                entities.template GetComponent<DialogueComponent>(playerID).SpawnLine(engine->GetSoundManager());
+
+            }
+        }
+
+
+
+
+
+    }
 
     // Push every dynamic collider out of every static one, then set its contact flags.
     static void ResolveStatics(EngineView<Components...>* engine,
@@ -171,9 +218,10 @@ private:
                     ResolveHumanStaticCollision(moverID,entities, engine, effects);
                     break;
                 case CollisionComponent::CollisionTag::BULLET:
-                    ResolveBulletStaticCollision(moverID, entities, effects);
+                    ResolveBulletStaticCollision(moverID, entities, engine,effects);
                     break;
                 case CollisionComponent::CollisionTag::UNSPECIFIED:
+                case CollisionComponent::CollisionTag::CHECKPOINT:
                     break;
             }
 
@@ -220,7 +268,7 @@ private:
     // a zombie is simply removed. Bullets are ignored so a shot that lands on the spikes does not
     // score. This runs after ResolveStatics, so the contact flags are already settled.
     static void ResolveHazards(EntityManager<Components...>& entities,
-                               std::vector<PendingEffect>& effects) {
+                               std::vector<PendingEffect>& effects, EngineView<Components...>* engineView) {
         // Collect first, then act: removing an entity while iterating the sparse set would invalidate
         // the walk.
         std::vector<EntityID> killedZombies;
@@ -278,14 +326,14 @@ private:
                     break;
                 }
             }
-            LoseLife(entities);
+            LoseLife(entities,engineView);
         }
     }
 
     // Take one life and put the player back at its respawn point, stopped. At zero lives the player
     // stops moving and stops taking input, so the last frame holds still. Shared by the hazard and
     // zombie passes so both deaths behave identically.
-    static void LoseLife(EntityManager<Components...>& entities) {
+    static void LoseLife(EntityManager<Components...>& entities, EngineView<Components...>* engine) {
         constexpr EntityID kNone = std::numeric_limits<EntityID>::max();
         EntityID playerID = kNone;
         EntityID livesID = kNone;
@@ -298,6 +346,8 @@ private:
                 playerID = id;
             if (entities.template HasComponent<LivesComponent>(id)) livesID = id;
         }
+
+        entities.template GetComponent<DialogueComponent>(playerID).DeathLine(engine->GetSoundManager());
         if (playerID == kNone || livesID == kNone) return;
 
         auto& lives = entities.template GetComponent<LivesComponent>(livesID);
@@ -404,7 +454,8 @@ private:
         // zombie that vanishes.
         Emit(effects, Effect::Blood, CentreOf(entities, playerID));
         KillSpawned(entities, hitZombie);
-        LoseLife(entities);
+        LoseLife(entities,engine);
+        engine->GetSoundManager().Play(SoundName::kBodyHit);
 
         (void)engine;
     }
@@ -414,7 +465,7 @@ private:
     // velocity along that line. Bouncing off each other is more interesting to watch than passing
     // through, and it keeps the field from collapsing into a pile.
     static void ResolveDynamicPairs(EntityManager<Components...>& entities,
-                                    std::vector<PendingEffect>& effects) {
+                                    std::vector<PendingEffect>& effects, EngineView<Components...>* engineView) {
         std::vector<EntityID> bouncers;
         std::vector<EntityID> RemoveQueue;
 
@@ -467,10 +518,20 @@ private:
                         // can touch two zombies in one frame), so KillSpawned ignores a dead id.
                         // The splatter goes where the zombie was.
                         AwardKill(entities);
+                        {   // Play the Kill voicelines when a player shoots a zombie
+                            auto& dialogue = entities.template GetComponentStorage<DialogueComponent>();
+                            if (dialogue.size() > 0) dialogue[0].KillLine(engineView->GetSoundManager());
+                            // This is a really terrible way of seeing of we have a dialogue component
+                            // Currently other ways would require first searching for the players entityID
+                            // So that we can querey for that players DialogueComponent
+                            // Tbf Im too tired to fix this atm..
+                        }
+
                         Emit(effects, Effect::Blood,
                              CentreOf(entities, aTag == CollisionComponent::ZOMBIE ? aID : bID));
                         RemoveQueue.push_back(aTag == CollisionComponent::ZOMBIE ? aID : bID);
                         RemoveQueue.push_back(aTag == CollisionComponent::BULLET ? aID : bID);
+
                         continue;
                 }
 
@@ -521,7 +582,7 @@ private:
     }
 
     static void ResolveBulletStaticCollision(const EntityID& bulletID,
-                                             EntityManager<Components...>& entities,
+                                             EntityManager<Components...>& entities, EngineView<Components...>* engine,
                                              std::vector<PendingEffect>& effects) {
         const LocationComponent& bulletLoc = entities.template GetComponent<LocationComponent>(bulletID);
         const CollisionComponent& bulletCol = entities.template GetComponent<CollisionComponent>(bulletID);
@@ -545,12 +606,14 @@ private:
                 if (CollisionUtil::Overlaps(bulletCollisionBox, staticCollisionBox)) {
                     // Spark where the shot struck, then the shot is gone.
                     Emit(effects, Effect::Spark, CentreOf(entities, bulletID));
+                    engine->GetSoundManager().Play( SoundName::kImpact);
                     entities.RemoveEntity(bulletID);
                     return;
                 }
         }
 
     }
+
 
 
     static void ResolveHumanStaticCollision(const EntityID& moverID, EntityManager<Components...>& entities, EngineView<Components...>* engine, std::vector<PendingEffect>& effects) {
@@ -603,6 +666,7 @@ private:
                 const Rect moverBox = CollisionUtil::WorldBox(mover, moverLoc);
                 const Rect tileBox = CollisionUtil::WorldBox(tile, tileLoc);
                 if (!CollisionUtil::Overlaps(moverBox, tileBox)) continue;
+
 
                 // Overlaps() counts a shared edge as a collision -- that is what keeps a resting
                 // collider grounded. But a zero overlap on one axis is only a *touch*, not

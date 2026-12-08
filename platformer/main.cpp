@@ -1,29 +1,25 @@
+#include <cassert>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
-#include <cassert>
 #include <memory>
 #include <optional>
-#include <string>
-#include <sstream>
 #include <regex>
+#include <sstream>
+#include <string>
 #include <system_error>
 #include <unordered_map>
 #include <vector>
+#include "DialogueComponent.h"
+#include "AISystem.h"
+#include "AnimationComponent.h"
 #include "CameraSystem.h"
 #include "CollisionComponent.h"
 #include "CollisionLateSystem.h"
 #include "CollisionSystem.h"
-
 #include "ECSEngine.h"
 #include "EnemyMovementSystem.h"
 #include "EntityManager.h"
-#include "AnimationComponent.h"
-
-
-#include "EnemyMovementSystem.h"
-
-
 #include "EntitySpecs.h"
 #include "GravitySystem.h"
 #include "HitFlashComponent.h"
@@ -32,19 +28,21 @@
 #include "InputSystem.h"
 #include "LivesComponent.h"
 #include "LocationComponent.h"
+#include "MathUtil.h"
+#include "Matrix.h"
+#include "MovementAnimationSystem.h"
+#include "MovementSystem.h"
 #include "ParticleComponent.h"
 #include "ParticleSystem.h"
-#include "MathUtil.h"
-#include "MovementSystem.h"
 #include "ScoreComponent.h"
 #include "ScoreSystem.h"
 #include "SoundNames.h"
+#include "SoundSystem.h"
 #include "SpawnComponent.h"
 #include "SpawnSystem.h"
 #include "SpriteComponent.h"
 #include "SpriteManager.h"
 #include "SpriteSystem.h"
-#include "MovementAnimationSystem.h"
 #include <SFML/Graphics/Color.hpp>
 #include <SFML/Graphics/Texture.hpp>
 
@@ -138,8 +136,77 @@ const sf::Color kSkyColour(180, 132, 0);
         ECSEngine::LivesComponent,                                                              \
         ECSEngine::MovementAnimationComponent, ECSEngine::ClickComponent, ECSEngine::FromSpawnComponent, \
         ECSEngine::TimedInputComponent, ECSEngine::HitFlashComponent,                           \
-        ECSEngine::ParticleComponent, ECSEngine::ParticleStylesComponent
+        ECSEngine::ParticleComponent, ECSEngine::ParticleStylesComponent, ECSEngine::DialogueComponent
 using Engine = ECSEngine::ECSEngine<COMPONENTS>;
+
+// Given an NxM map of tiles. A TileMatrix is an NxM matrix of bits. Where a given matrix entry is 1 if its corresponding tile has a collision component
+// And zero otherwise. This matrix is needed by and passed to the AISystem, which uses this matrix to see if a zombie is close to the edge of its platform
+ std::unique_ptr<Matrix<bool>> GetTileMatrix(const std::string& path, const std::string& file) {
+      std::fstream fs;
+    fs.open(std::filesystem::path{path} / std::filesystem::path{file}, std::fstream::in);
+    assert(!fs.fail());
+    std::string line;
+
+    std::getline(fs, line);
+    // Trim a trailing carriage return before reading the dictionary digit. The map files are kept
+    // LF in the repo (.gitattributes), but one edited on Windows can pick up CRLF, and the CR makes
+    // the digit stop being the last character, so the load below would fail.
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const bool hasBounds = line.back() == '2';
+    assert(hasBounds);
+
+
+    std::getline(fs, line);
+    while(line.substr(0,3) != "map") std::getline(fs, line);
+
+
+    std::array<float, 6> pts = {};
+    std::string placeholder;
+    std::stringstream l{line};
+    size_t i = 0;
+    while (l >> placeholder) {
+        try {
+            pts[i] = std::stof(placeholder);
+            ++i;
+        } catch (...) {
+            // The line is "map origin 0 0 tile 64 64 size 32 12": the words are not numbers, so they
+            // throw and are skipped. Only the six numeric fields are kept, in order.
+        }
+    }
+
+    assert(i == 6);
+
+    auto tileSizeX = static_cast<int>(pts[2]);
+    auto tileSizeY = static_cast<int>(pts[3]);
+
+    auto tileCountX = static_cast<int>(pts[4]);
+    auto tileCountY = static_cast<int>(pts[5]);
+
+    auto Tiles(std::make_unique<Matrix<bool>>(tileCountY, tileCountX, tileSizeX, tileSizeY, false));
+
+     auto NoCollision = [](const char& symbol) -> bool {
+         return symbol == '.' || symbol == 'S'; // Spawners have no collision.
+     };
+    for (size_t row = 0; row < static_cast<size_t>(pts[5]); ++row) {
+        std::getline(fs, line);
+        // Same CRLF trim as above: a carriage return would make the row one character too long.
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        assert(line.size() == static_cast<size_t>(pts[4]));
+
+        for (size_t col = 0; col < static_cast<size_t>(pts[4]); ++col) {
+            const char symbol = line[col];
+            // A '.' or an undefined character is not in the dictionary, so nothing is placed there.
+             if (!NoCollision(symbol)) (*Tiles)(row,col) = true;
+
+
+
+
+
+
+        }
+    } return Tiles;
+
+ }
 
 // Loads one .map file into the engine. A dictionary of 1 is sprites only (the sky layer); 2 adds a
 // collision box per sprite (the world). Every grid cell becomes an entity at its world position,
@@ -218,9 +285,12 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
 
     assert(i == 6);
 
+
+
     ECSEngine::Point2D origin{pts[0], pts[1]};
     float scale = pts[2]; // WARNING: assuming that given tile <width> <height>, <width> = <height>. Because our scaling doest change between x adn y
-    ECSEngine::Point2D worldSize{pts[4], pts[5]};
+    ECSEngine::Point2D worldTileSize{pts[4], pts[5]};
+    ECSEngine::Point2D tileSize{pts[2], pts[3]};
 
     
     for (size_t row = 0; row < static_cast<size_t>(pts[5]); ++row) {
@@ -256,6 +326,9 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
 
             const ECSEngine::EntityID id = entityManager.CreateEntity("tile");
 
+            entityManager.template AddComponent<ECSEngine::LocationComponent>(id, loc);
+
+
             // The spawner tile is a marker: no sprite of its own, just a SpawnComponent that the
             // spawn system counts down to make zombies. The world map draws it as a zombie frame.
             if (symbol == 'S') {
@@ -268,12 +341,22 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
                 spawner.totalSpawns = 5;  // keep spawning for the whole session
 
                 entityManager.template AddComponent<ECSEngine::SpawnComponent>(id, spawner);
-                entityManager.template AddComponent<ECSEngine::LocationComponent>(id, loc);
                 continue;
+            
+            // C is the symbol for a check point tile.
+            } else if (symbol == 'C') {
+                ECSEngine::RespawnComponent respawn{.loc = cellLoc};
+                ECSEngine::CollisionComponent collision;
+                const auto& info = c[symbol].bounds;
+                collision.collisionBox = {info->offset, info->width, info->height};
+                collision.staticEntity = true;
+                collision.mTag = ECSEngine::CollisionComponent::CHECKPOINT;
+                entityManager.template AddComponent<ECSEngine::RespawnComponent>(id,respawn);
+                entityManager.template AddComponent<ECSEngine::CollisionComponent>(id,collision);
+                entityManager.template AddComponent<ECSEngine::SpriteComponent>(id, sprite);
+                continue;
+                
             }
-
-            entityManager.template AddComponent<ECSEngine::SpriteComponent>(id, sprite);
-            entityManager.template AddComponent<ECSEngine::LocationComponent>(id, loc);
 
             if (hasBounds) {
                 const auto& info = c[symbol].bounds;
@@ -285,8 +368,12 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
                 collision.collisionBox = {info->offset, info->width, info->height};
                 entityManager.template AddComponent<ECSEngine::CollisionComponent>(id, collision);
             }
+
+            entityManager.template AddComponent<ECSEngine::SpriteComponent>(id, sprite);
+
+
         }
-    }
+    } 
 
 
 
@@ -311,6 +398,26 @@ int main(int argc, char* argv[]) {
     Engine engine(1024, 768, "Test Engine");
     engine.SetClearColour(kSkyColour);
 
+     // Needed for dialogue
+     const std::string playerSoundsPath = gResourcePath + "/playerSounds";
+     const std::string killSoundsPath = playerSoundsPath + "/Kill";
+     const std::string killedSoundsPath = playerSoundsPath + "/Killed";
+     const std::string spawnedSoundsPath = playerSoundsPath + "/Spawned";
+
+     auto GetLines = [](const std::string& path, ECSEngine::SoundManager& sounds) -> std::array<std::string,3> {
+         std::array<std::string,3> indicies = {"1", "2", "3"};
+         for (std::string& i : indicies) {
+             i = path + "/" + i + ".mp3";
+             sounds.RegisterSound(i, i);
+         }
+         return indicies;
+     };
+
+     auto killLines = GetLines(killSoundsPath, engine.GetSoundManager());;
+     auto deathLines = GetLines(killedSoundsPath, engine.GetSoundManager());;
+     auto spawnLines = GetLines(spawnedSoundsPath, engine.GetSoundManager());;
+
+
     // Load sounds. From the editor's own sfx set: a jump for leaving the ground, a footstep for
     // landing, the gem chime for a collected star, the error blip for a wall slide, and a higher
     // jump for the dash.
@@ -321,6 +428,10 @@ int main(int argc, char* argv[]) {
         sounds.RegisterSound(gResourcePath + "/sfx_gem.ogg", ECSEngine::SoundName::kStar);
         sounds.RegisterSound(gResourcePath + "/error_008.ogg", ECSEngine::SoundName::kWallSlide);
         sounds.RegisterSound(gResourcePath + "/sfx_jump-high.ogg", ECSEngine::SoundName::kDash);
+        sounds.RegisterSound(gResourcePath + "/playerSounds/gun.mp3", ECSEngine::SoundName::kGunShot);
+        sounds.RegisterSound(gResourcePath + "/playerSounds/bullet_impact.mp3", ECSEngine::SoundName::kImpact);
+        sounds.RegisterSound(gResourcePath + "/bullet_hit_body.mp3", ECSEngine::SoundName::kBodyHit);
+
     }
 
     // Shaders. tint.frag is the manager's smoke test (a plain multiply) and is not applied to
@@ -345,6 +456,9 @@ int main(int argc, char* argv[]) {
     LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyMid, kParallaxMid, 'h');
     LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyNear, kParallaxNear, 'm');
     LoadMap(spriteManager, entityManager, gResourcePath, "world.map", kLayerWorld);
+    // Load maps
+    // Layer order: sky behind the world, gameplay sprites in front of both. The parallax factor in
+    // SpriteSystem is derived from the layer, so the sky drifts slower than the level.
 
     // The scene has its own WindowManager (sharing the engine's window). The camera belongs to the
     // scene now, so the view centre and scale are set there, not on the engine.
@@ -393,6 +507,8 @@ int main(int argc, char* argv[]) {
         playerClick.wasClicked = false;
         playerClick.bulletID = engine.GetSpriteManager().RegisterTexture(gResourcePath + "/bullet.png", {{0.0f,0.0f}, 5.0f,5.0f});
 
+        ECSEngine::DialogueComponent playerDialogue(deathLines,spawnLines,killLines);
+
         entityManager.AddComponent<ECSEngine::MovementAnimationComponent>(player, playerAnimations);
         entityManager.AddComponent<ECSEngine::LocationComponent>(player, playerLoc);
         entityManager.AddComponent<ECSEngine::MovementComponent>(player, playerMove);
@@ -403,6 +519,7 @@ int main(int argc, char* argv[]) {
         entityManager.AddComponent<ECSEngine::CameraShake>(player, playerShake);
         entityManager.AddComponent<ECSEngine::RespawnComponent>(player, playerSpawn);
         entityManager.AddComponent<ECSEngine::ClickComponent>(player, playerClick);
+        entityManager.AddComponent<ECSEngine::DialogueComponent>(player, playerDialogue);
 
         // Off by default; the collision system starts it when a hit takes a life.
         ECSEngine::HitFlashComponent playerFlash{};
@@ -518,6 +635,8 @@ int main(int argc, char* argv[]) {
     sm.AddSystem(std::make_unique<ECSEngine::SpriteSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpawnSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::EnemyMovementSystem<COMPONENTS>>());
+    sm.AddSystem(std::make_unique<ECSEngine::AISystem<COMPONENTS>>(GetTileMatrix(gResourcePath, "world.map"), player));
+     sm.AddSystem(std::make_unique<ECSEngine::SoundSystem<COMPONENTS>>());
 
     engine.AddScene(gameplay);
     engine.Run();

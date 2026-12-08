@@ -120,7 +120,7 @@ public:
                 // bleeds the speed off instead of stopping dead, which is what makes the movement
                 // feel like a ramp rather than a toggle. Air speed is capped lower than ground
                 // speed, so a jump covers less ground than the run that launched it.
-                const float maxSpeed = onGround ? kMaxRunVelocity : kMaxAirVelocity;
+                const float maxSpeed = onGround ? movement.maxRunVelocity : movement.maxAirVelocity;
                 if (state.left && !state.right) {
                     vx = std::max(vx - accel, -maxSpeed);
                 } else if (state.right && !state.left) {
@@ -229,7 +229,7 @@ private:
         return s;
     }
 
-    void HandleClick(const EntityID& ID, EngineView<Components...>* /*engine*/,
+    void HandleClick(const EntityID& ID, EngineView<Components...>* engine,
                      SceneView<Components...>* scene) {
         // Entities are the scene's, and so is the camera: the scene owns the view centre and scale
         // that the gameplay camera system drives. Converting the click through the ENGINE's manager
@@ -263,6 +263,8 @@ private:
         entityManager.template AddComponent<CollisionComponent>(newBullet, bulletCollision);
         entityManager.template AddComponent<MovementComponent>(newBullet, bulletMovement);
         entityManager.template AddComponent<SpriteComponent>(newBullet, bulletSprite);
+
+            engine->GetSoundManager().Play(SoundName::kGunShot);
 
         }
 

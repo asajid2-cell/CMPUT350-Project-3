@@ -23,15 +23,16 @@ class Registry {
             auto idx = mComponents.size() - 1;
             mTags.push_back(idx);
             mValidTags.push_back(1);
+            ++sizeValid;
             return idx;
 
         } else {
-            auto newTag = mAvailableTags.back();
+            auto newTag = mAvailableTags.front();
             assert(!valid(newTag));
-            mAvailableTags.pop_back();
+            mAvailableTags.pop();
 
             mValidTags[newTag] = 1;
-
+            ++sizeValid;
             (*this)[newTag] = (t);
             return newTag;
 
@@ -42,21 +43,23 @@ class Registry {
         size_t store(const T& t) {
 
         if (mAvailableTags.empty()) { // t is gonna sit at the back of the vector
-            mComponents.push_back((t)); 
+            mComponents.push_back((t));
 
             auto idx = mComponents.size() - 1;
             mTags.push_back(idx);
             mValidTags.push_back(1);
+            ++sizeValid;
             return idx;
 
         } else {
-            auto newTag = mAvailableTags.back();
+            auto newTag = mAvailableTags.front();
             assert(!valid(newTag));
-            mAvailableTags.pop_back();
+            mAvailableTags.pop();
 
             mValidTags[newTag] = 1;
 
             (*this)[newTag] = (t);
+            ++sizeValid;
             return newTag;
 
         }
@@ -73,7 +76,8 @@ class Registry {
 
         (*this)[t] = T{}; // calls destructor for OG value. assertion implicitly called.
         mValidTags[t] = false;
-        mAvailableTags.push_back(t);
+        mAvailableTags.push(t);
+        sizeValid -= 1;
 
 
 
@@ -89,7 +93,7 @@ class Registry {
     }
 
     inline decltype(auto) operator[](size_t t) const {
-        return assert(valid(t));
+         assert(valid(t));
         return mComponents[mTags[t]];
     }
 
@@ -98,26 +102,16 @@ class Registry {
     }
 
     inline size_t size() const {
-        return mComponents.size();
+        return sizeValid;
     }
-    
-    using const_iterator = std::vector<T>::const_iterator;
-	const_iterator cbegin() const { return mComponents.begin(); }
-	const_iterator cend() const { return mComponents.end(); }
-	const_iterator begin() { return mComponents.begin(); }
-	const_iterator end() { return mComponents.end(); }
-
 
     private:
 
-
-    ECSEngine::ComponentStorage<T> mC;
-
-    std::vector<T>& mComponents = mC.mStorage;
-    std::vector<bool>& mValidTags = mC.mValid; // keeps track of all valid tags
-    std::vector<size_t>& mAvailableTags = mC.mFreeList;
-
+    std::vector<T> mComponents;
     std::vector<size_t> mTags; // maps an ID to its corresponding index in mComponents.
+    std::vector<bool> mValidTags; // keeps track of all valid tags
+    std::queue<size_t> mAvailableTags;
+    size_t sizeValid{0};
 
 };
 

@@ -1,5 +1,5 @@
 #include "SoundManager.h"
-
+#include <type_traits>
 #include <cassert>
 
 namespace ECSEngine {
@@ -25,6 +25,20 @@ sf::Sound& SoundManager::GetSound(const std::string& soundName) {
     assert(it != mSounds.end() && "SoundManager::GetSound: sound was never registered");
     return it->second;
 }
+
+
+void SoundManager::DirectPlay(const std::string& soundName) {
+    GetSound(soundName).play();
+}
+
+
+void SoundManager::Play(const std::string& soundName) {
+    (mSoundPool[mSoundPoolIndex] = GetSound(soundName))->play();
+    mSoundPoolIndex = (mSoundPoolIndex + 1) % POOL_SIZE;
+    // Just a super getto ring buffer lmao
+
+}
+
 
 bool SoundManager::HasSound(const std::string& soundName) const {
     return mSounds.find(soundName) != mSounds.end();
