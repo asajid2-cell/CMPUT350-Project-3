@@ -34,6 +34,7 @@ struct CollisionComponent {
         PLAYER,
         ZOMBIE,
         BULLET,
+        CHECKPOINT,
         UNSPECIFIED,
     };
 

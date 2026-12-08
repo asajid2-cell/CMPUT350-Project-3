@@ -343,6 +343,18 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
                 entityManager.template AddComponent<ECSEngine::SpawnComponent>(id, spawner);
                 entityManager.template AddComponent<ECSEngine::LocationComponent>(id, loc);
                 continue;
+            
+            // C is the symbol for a check point tile.
+            } else if (symbol == 'C') {
+                ECSEngine::RespawnComponent respawn{.loc = cellLoc};
+                ECSEngine::CollisionComponent collision;
+                const auto& info = c[symbol].bounds;
+                collision.collisionBox = {info->offset, info->width, info->height};
+                collision.staticEntity = true;
+                collision.mTag = ECSEngine::CollisionComponent::CHECKPOINT;
+                entityManager.template AddComponent<ECSEngine::RespawnComponent>(id,respawn);
+                entityManager.template AddComponent<ECSEngine::CollisionComponent>(id,collision);
+                
             }
 
             entityManager.template AddComponent<ECSEngine::SpriteComponent>(id, sprite);

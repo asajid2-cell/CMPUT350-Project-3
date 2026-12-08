@@ -4,6 +4,7 @@
 #include "SystemManager.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -174,6 +175,7 @@ private:
                     ResolveBulletStaticCollision(moverID, entities, effects);
                     break;
                 case CollisionComponent::CollisionTag::UNSPECIFIED:
+                case CollisionComponent::CollisionTag::CHECKPOINT:
                     break;
             }
 
@@ -552,6 +554,14 @@ private:
 
     }
 
+    static void HandleHumanCheckpointCollission(const EntityID& playerID, const EntityID& CheckPointID, EntityManager<Components...>& entities) {
+        auto& playerRespawn = entities.template GetComponent<RespawnComponent>(playerID);
+        const auto& checkPointRespawn = entities.template GetComponent<RespawnComponent>(CheckPointID);
+        playerRespawn.loc = checkPointRespawn.loc;
+        entities.RemoveEntity(CheckPointID); // Can only claim the checkpoint once. 
+
+    }
+
 
     static void ResolveHumanStaticCollision(const EntityID& moverID, EntityManager<Components...>& entities, EngineView<Components...>* engine, std::vector<PendingEffect>& effects) {
 
@@ -603,6 +613,11 @@ private:
                 const Rect moverBox = CollisionUtil::WorldBox(mover, moverLoc);
                 const Rect tileBox = CollisionUtil::WorldBox(tile, tileLoc);
                 if (!CollisionUtil::Overlaps(moverBox, tileBox)) continue;
+
+                if (mover.mTag == CollisionComponent::CollisionTag::PLAYER && tile.mTag == CollisionComponent::CHECKPOINT) {
+                    HandleHumanCheckpointCollission(moverID, tileID, entities);
+                    continue;
+                }
 
                 // Overlaps() counts a shared edge as a collision -- that is what keeps a resting
                 // collider grounded. But a zero overlap on one axis is only a *touch*, not
