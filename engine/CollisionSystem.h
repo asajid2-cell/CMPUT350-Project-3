@@ -218,7 +218,7 @@ private:
                     ResolveHumanStaticCollision(moverID,entities, engine, effects);
                     break;
                 case CollisionComponent::CollisionTag::BULLET:
-                    ResolveBulletStaticCollision(moverID, entities, effects);
+                    ResolveBulletStaticCollision(moverID, entities, engine,effects);
                     break;
                 case CollisionComponent::CollisionTag::UNSPECIFIED:
                 case CollisionComponent::CollisionTag::CHECKPOINT:
@@ -453,6 +453,7 @@ private:
         Emit(effects, Effect::Blood, CentreOf(entities, playerID));
         KillSpawned(entities, hitZombie);
         LoseLife(entities);
+        engine->GetSoundManager().Play(SoundName::kBodyHit);
 
         (void)engine;
     }
@@ -569,7 +570,7 @@ private:
     }
 
     static void ResolveBulletStaticCollision(const EntityID& bulletID,
-                                             EntityManager<Components...>& entities,
+                                             EntityManager<Components...>& entities, EngineView<Components...>* engine,
                                              std::vector<PendingEffect>& effects) {
         const LocationComponent& bulletLoc = entities.template GetComponent<LocationComponent>(bulletID);
         const CollisionComponent& bulletCol = entities.template GetComponent<CollisionComponent>(bulletID);
@@ -593,6 +594,7 @@ private:
                 if (CollisionUtil::Overlaps(bulletCollisionBox, staticCollisionBox)) {
                     // Spark where the shot struck, then the shot is gone.
                     Emit(effects, Effect::Spark, CentreOf(entities, bulletID));
+                    engine->GetSoundManager().Play( SoundName::kImpact);
                     entities.RemoveEntity(bulletID);
                     return;
                 }

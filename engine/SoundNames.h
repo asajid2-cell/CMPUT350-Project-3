@@ -10,6 +10,9 @@ constexpr const char* kLand = "land";
 constexpr const char* kStar = "star";
 constexpr const char* kWallSlide = "wallSlide";
 constexpr const char* kDash = "dash";
+constexpr const char* kGunShot = "shoot";
+constexpr const char* kImpact = "impact";
+constexpr const char* kBodyHit = "bodyHit";
 }  // namespace SoundName
 
 }  // namespace ECSEngine

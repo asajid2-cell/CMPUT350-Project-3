@@ -229,7 +229,7 @@ private:
         return s;
     }
 
-    void HandleClick(const EntityID& ID, EngineView<Components...>* /*engine*/,
+    void HandleClick(const EntityID& ID, EngineView<Components...>* engine,
                      SceneView<Components...>* scene) {
         // Entities are the scene's, and so is the camera: the scene owns the view centre and scale
         // that the gameplay camera system drives. Converting the click through the ENGINE's manager
@@ -263,6 +263,8 @@ private:
         entityManager.template AddComponent<CollisionComponent>(newBullet, bulletCollision);
         entityManager.template AddComponent<MovementComponent>(newBullet, bulletMovement);
         entityManager.template AddComponent<SpriteComponent>(newBullet, bulletSprite);
+
+            engine->GetSoundManager().Play(SoundName::kGunShot);
 
         }
 

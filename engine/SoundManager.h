@@ -2,7 +2,7 @@
 
 #include <string>
 #include <unordered_map>
-
+#include "registry.h"
 #include <SFML/Audio.hpp>
 
 namespace ECSEngine {
@@ -37,14 +37,23 @@ public:
     // The voice for this name, ready to play(). Asserts in Debug if nothing was registered under
     // the name, so a typo fails on the first frame instead of silently going quiet.
     sf::Sound& GetSound(const std::string& soundName);
+    const sf::Sound& GetSound(const std::string& soundName) const;
+    void Play(const std::string& soundName);
 
     // True when a sound is registered under this name, so a caller can check without tripping the
     // assert inside GetSound.
     bool HasSound(const std::string& soundName) const;
 
+    void SoundPoolCleanup();
+
 private:
     std::unordered_map<std::string, sf::SoundBuffer> mBuffers;
     std::unordered_map<std::string, sf::Sound> mSounds;
+    static constexpr size_t POOL_SIZE = 30;
+    std::array<std::optional<sf::Sound>, POOL_SIZE> mSoundPool;
+    size_t mSoundPoolIndex = 0;
+
+
 };
 
 }  // namespace ECSEngine

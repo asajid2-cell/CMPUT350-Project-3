@@ -7,12 +7,12 @@
 #include <regex>
 #include <sstream>
 #include <string>
-#include <regex>
 #include <system_error>
 #include <unordered_map>
 #include <vector>
-#include "AnimationComponent.h"
+
 #include "AISystem.h"
+#include "AnimationComponent.h"
 #include "CameraSystem.h"
 #include "CollisionComponent.h"
 #include "CollisionLateSystem.h"
@@ -28,22 +28,21 @@
 #include "InputSystem.h"
 #include "LivesComponent.h"
 #include "LocationComponent.h"
-#include "ParticleComponent.h"
-#include "ParticleSystem.h"
 #include "MathUtil.h"
 #include "Matrix.h"
 #include "MovementAnimationSystem.h"
 #include "MovementSystem.h"
+#include "ParticleComponent.h"
+#include "ParticleSystem.h"
 #include "ScoreComponent.h"
 #include "ScoreSystem.h"
 #include "SoundNames.h"
+#include "SoundSystem.h"
 #include "SpawnComponent.h"
 #include "SpawnSystem.h"
 #include "SpriteComponent.h"
 #include "SpriteManager.h"
 #include "SpriteSystem.h"
-#include <memory>
-#include "MovementAnimationSystem.h"
 #include <SFML/Graphics/Color.hpp>
 #include <SFML/Graphics/Texture.hpp>
 
@@ -409,6 +408,9 @@ int main(int argc, char* argv[]) {
         sounds.RegisterSound(gResourcePath + "/sfx_gem.ogg", ECSEngine::SoundName::kStar);
         sounds.RegisterSound(gResourcePath + "/error_008.ogg", ECSEngine::SoundName::kWallSlide);
         sounds.RegisterSound(gResourcePath + "/sfx_jump-high.ogg", ECSEngine::SoundName::kDash);
+        sounds.RegisterSound(gResourcePath + "/playerSounds/gun.mp3", ECSEngine::SoundName::kGunShot);
+        sounds.RegisterSound(gResourcePath + "/playerSounds/bullet_impact.mp3", ECSEngine::SoundName::kImpact);
+        sounds.RegisterSound(gResourcePath + "/bullet_hit_body.mp3", ECSEngine::SoundName::kBodyHit);
     }
 
     // Shaders. tint.frag is the manager's smoke test (a plain multiply) and is not applied to
@@ -610,6 +612,7 @@ int main(int argc, char* argv[]) {
     sm.AddSystem(std::make_unique<ECSEngine::SpawnSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::EnemyMovementSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::AISystem<COMPONENTS>>(GetTileMatrix(gResourcePath, "world.map"), player));
+     sm.AddSystem(std::make_unique<ECSEngine::SoundSystem<COMPONENTS>>());
 
     engine.AddScene(gameplay);
     engine.Run();
