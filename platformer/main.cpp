@@ -641,6 +641,16 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildPause(Engine& engi
     std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> pause = engine.MakeScene();
     auto& pm = pause->GetSystemManager();
     pm.AddSystem(std::make_unique<ECSEngine::PauseSceneSystem<COMPONENTS>>(font, bigFont));
+
+    // The engine delivers a click by writing it into a ClickComponent, so a scene that wants to
+    // react to clicks needs an entity carrying one. The pause screen has no player, so this is a
+    // bare catcher at the origin.
+    const ECSEngine::EntityID catcher = pause->GetEntityManager().CreateEntity("pause-click");
+    ECSEngine::ClickComponent pauseClick{};
+    pauseClick.isClicked = false;
+    pauseClick.wasClicked = false;
+    pause->GetEntityManager().AddComponent<ECSEngine::ClickComponent>(catcher, pauseClick);
+
     return pause;
 }
 
@@ -670,5 +680,14 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildMenu(Engine& engin
             -> std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> {
             return BuildGameplay(static_cast<Engine&>(*view), font, bigFont);
         }));
+
+    // Same click catcher the pause screen needs: "click to begin" only works if some entity in this
+    // scene carries a ClickComponent for the engine to write the click into.
+    const ECSEngine::EntityID catcher = menu->GetEntityManager().CreateEntity("menu-click");
+    ECSEngine::ClickComponent menuClick{};
+    menuClick.isClicked = false;
+    menuClick.wasClicked = false;
+    menu->GetEntityManager().AddComponent<ECSEngine::ClickComponent>(catcher, menuClick);
+
     return menu;
 }

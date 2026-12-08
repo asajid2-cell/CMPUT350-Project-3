@@ -120,6 +120,16 @@ public:
 private:
     bool ProcessEvents();
 
+    // Drains every key bit in a scene's input components, as if the keys had been released. Called
+    // when the window loses focus: the OS sends no KeyReleased for a key that was held at that
+    // moment, so without this the last held direction keeps being acted on forever -- the looped
+    // input the game showed when the mouse left the window while moving.
+    void ReleaseAllKeys();
+
+    // Drops every entity's click flag, for a mouse button whose release will never arrive (pointer
+    // left the window, or the window lost focus while it was down).
+    void ClearClicks();
+
     SpriteManager mSpriteManager;
     SoundManager mSoundManager;
     ShaderManager mShaderManager;
@@ -179,6 +189,46 @@ void ECSEngine<Components...>::Run() {
     }
 }
 
+template <typename... Components>
+void ECSEngine<Components...>::ReleaseAllKeys() {
+    // Every scene, not just the top one: the game under a pause screen was holding keys when the
+    // window lost focus too, and it must not resume with them still pressed.
+    for (auto& scene : mScenes) {
+        auto& entities = scene->GetEntityManager();
+        for (const Entity& e : entities) {
+            const EntityID id = e.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (!entities.template HasComponent<InputComponent>(id)) continue;
+            auto& input = entities.template GetComponent<InputComponent>(id);
+            // lastKeydown goes with it, so the stale bits cannot read as a fresh press or a release
+            // edge (a jump-cut, a dash) on the first frame back.
+            input.keydown.reset();
+            input.lastKeydown.reset();
+        }
+    }
+    // A button held at the moment of focus loss never gets its release either.
+    ClearClicks();
+}
+
+template <typename... Components>
+void ECSEngine<Components...>::ClearClicks() {
+    // Every scene, for the same reason ReleaseAllKeys walks them all: the game under a pause screen
+    // was mid-click when the pointer left, and must not resume still holding it.
+    for (auto& scene : mScenes) {
+        auto& entities = scene->GetEntityManager();
+        for (const Entity& e : entities) {
+            const EntityID id = e.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (!entities.template HasComponent<ClickComponent>(id)) continue;
+            auto& click = entities.template GetComponent<ClickComponent>(id);
+            click.isClicked = false;
+            // wasClicked goes too: leaving it set would pair with the next real press to look like
+            // "already handled", and that press would be swallowed.
+            click.wasClicked = false;
+        }
+    }
+}
+
 // Drain everything the OS queued since last frame. Key events are written straight into the
 // InputComponent bitsets of the scene that is running, so the systems only ever look at the bitset
 // and never at SFML.
@@ -193,6 +243,16 @@ bool ECSEngine<Components...>::ProcessEvents() {
     while (const std::optional event = window->pollEvent()) {
         if (event->is<sf::Event::Closed>()) {
             mExit = true;
+        } else if (event->is<sf::Event::FocusLost>()) {
+            // The OS stops sending key events the moment focus leaves, so a direction or jump held
+            // at that instant never gets its KeyReleased. Drop everything here or the game keeps
+            // running on the last held keys while the player is away -- the looped input.
+            ReleaseAllKeys();
+        } else if (event->is<sf::Event::MouseLeft>()) {
+            // The mouse leaving the window sends no MouseButtonReleased for a button held as it
+            // leaves, so the click flag would stay latched and the player would keep firing on the
+            // last aim. Keys keep flowing while focus remains, so only clicks are cleared here.
+            ClearClicks();
         } else if (const auto* key = event->getIf<sf::Event::KeyPressed>()) {
             // With no scene on the stack there is nothing to hold input yet.
             if (mScenes.empty()) continue;
