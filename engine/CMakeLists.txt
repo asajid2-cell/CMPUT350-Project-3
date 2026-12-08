@@ -65,6 +65,10 @@ set(ECS_SYSTEM_FILES
     HudSystem.h
     PathGrid.h
     PathfindingSystem.h
+    PlayerProfile.h
+    MovementPredictor.h
+    AISystem.h
+    Matrix.h
 )
 
 set(ECS_MANAGER_FILES

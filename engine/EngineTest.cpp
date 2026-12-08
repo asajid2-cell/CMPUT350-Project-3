@@ -1,13 +1,11 @@
-// Headless check of the A* pathfinder over the real world.map. The engine library is always linked
-// by this target, so this is where the path logic can be exercised without opening a window.
-//
-// It loads the same tile geometry the game loads, builds the PathGrid, and asserts that a route
-// exists from near the player's start to the exit, that the route stays on standable cells, and
-// that a walled-off goal yields no route. Exit code 0 means every check passed.
+// Headless checks for the pieces that need no window: the A* pathfinder over the real world.map, the
+// player profiler, and the movement predictor. Exit code 0 means every check passed.
 
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -16,9 +14,17 @@
 #include <unordered_map>
 #include <vector>
 
+#include "MovementPredictor.h"
 #include "PathGrid.h"
+#include "PlayerProfile.h"
 
 namespace {
+
+int gFailures = 0;
+void Check(bool ok, const std::string& what) {
+    std::cout << (ok ? "  ok   " : "  FAIL ") << what << "\n";
+    if (!ok) ++gFailures;
+}
 
 // Mirrors BuildWorldGrid in platformer/main.cpp: the world map's solid symbols become grid walls.
 ECSEngine::PathGrid LoadGrid(const std::string& file) {
@@ -28,7 +34,7 @@ ECSEngine::PathGrid LoadGrid(const std::string& file) {
         std::exit(2);
     }
     std::string line;
-    std::getline(in, line);  // version
+    std::getline(in, line);
 
     std::unordered_map<char, bool> solid;
     std::getline(in, line);
@@ -72,75 +78,94 @@ ECSEngine::PathGrid LoadGrid(const std::string& file) {
     return grid;
 }
 
-}  // namespace
+void TestPathGrid() {
+    std::cout << "PathGrid\n";
+    const ECSEngine::PathGrid grid = LoadGrid(std::string(RESOURCE_DIR) + "/world.map");
+    Check(grid.Width() == 160 && grid.Height() == 14, "grid matches world.map dimensions");
 
-int main() {
-    const std::string path = std::string(RESOURCE_DIR) + "/world.map";
-    const ECSEngine::PathGrid grid = LoadGrid(path);
-    std::cout << "grid " << grid.Width() << "x" << grid.Height() << " tile " << grid.TileSize() << "\n";
-
-    // Player start (kPlayerStartX = 384) and the exit at the far right, both snapped to the nearest
-    // open cell. The hunter flies, so both are looked up on the open-air grid.
     int sc = 0, sr = 0, gr = 0, grr = 0;
     const bool startOk = grid.NearestOpen({384.0f, 700.0f}, sc, sr);
     const bool goalOk = grid.NearestOpen({9500.0f, 700.0f}, gr, grr);
-    std::cout << "start (" << sc << "," << sr << ") ok=" << startOk << "  goal (" << gr << ","
-              << grr << ") ok=" << goalOk << "\n";
+    Check(startOk && goalOk, "start and goal snap to open cells");
 
-    int failures = 0;
-    if (!startOk || !goalOk) {
-        std::cerr << "FAIL: could not find an open cell for start or goal\n";
-        ++failures;
-    } else {
-        const auto route = grid.FindPath(sc, sr, gr, grr);
-        std::cout << "route length " << route.size() << " cells\n";
-
-        if (route.empty()) {
-            std::cerr << "FAIL: no path from start to exit\n";
-            ++failures;
-        } else {
-            if (route.front() != std::make_pair(sc, sr) || route.back() != std::make_pair(gr, grr)) {
-                std::cerr << "FAIL: route does not run start -> goal\n";
-                ++failures;
-            }
-            // Every cell on the route must be open floor-space the hunter can occupy.
-            for (const auto& [c, r] : route) {
-                if (!grid.IsOpen(c, r)) {
-                    std::cerr << "FAIL: route cell " << c << "," << r << " is solid\n";
-                    ++failures;
-                    break;
-                }
-            }
-            // Consecutive cells must be one step apart (the route is a real walk of the graph).
-            for (size_t k = 1; k < route.size(); ++k) {
-                const int dc = std::abs(route[k].first - route[k - 1].first);
-                const int dr = std::abs(route[k].second - route[k - 1].second);
-                if (dc > 1 || dr > 1 || (dc == 0 && dr == 0)) {
-                    std::cerr << "FAIL: route jumps between cells at step " << k << "\n";
-                    ++failures;
-                    break;
-                }
-            }
-            std::cout << "first hops:";
-            for (size_t k = 0; k < route.size() && k < 8; ++k)
-                std::cout << " (" << route[k].first << "," << route[k].second << ")";
-            std::cout << "\n";
+    const auto route = grid.FindPath(sc, sr, gr, grr);
+    Check(!route.empty(), "A* finds a route across the map");
+    if (!route.empty()) {
+        Check(route.front() == std::make_pair(sc, sr), "route starts at the start cell");
+        Check(route.back() == std::make_pair(gr, grr), "route ends at the goal cell");
+        bool allOpen = true, allAdjacent = true;
+        for (const auto& [c, r] : route)
+            if (!grid.IsOpen(c, r)) allOpen = false;
+        for (size_t k = 1; k < route.size(); ++k) {
+            const int dc = std::abs(route[k].first - route[k - 1].first);
+            const int dr = std::abs(route[k].second - route[k - 1].second);
+            if (dc > 1 || dr > 1 || (dc == 0 && dr == 0)) allAdjacent = false;
         }
+        Check(allOpen, "every route cell is open floor-space");
+        Check(allAdjacent, "every route step is a single-cell move");
     }
 
-    // A goal inside a wall can never be open, so the path must be empty: proves FindPath refuses a
-    // solid target instead of returning a nonsense route.
-    int cc = 4, rr = 13;  // bottom spike row in world.map: solid
+    int cc = 4, rr = 13;
     while (rr > 0 && !grid.IsSolid(cc, rr)) --rr;
-    if (grid.IsSolid(cc, rr)) {
-        const auto none = grid.FindPath(sc, sr, cc, rr);
-        std::cout << "walled-goal route length " << none.size() << " (expect 0)\n";
-        if (!none.empty()) {
-            std::cerr << "FAIL: expected no route to a solid goal cell\n";
-            ++failures;
-        }
-    }
+    Check(grid.FindPath(sc, sr, cc, rr).empty(), "no route to a solid goal cell");
+}
 
-    std::cout << (failures == 0 ? "ALL CHECKS PASSED\n" : "CHECKS FAILED\n");
-    return failures == 0 ? 0 : 1;
+void TestProfiler() {
+    std::cout << "PlayerProfile\n";
+    // A jumpy, dashing, long-range player.
+    ECSEngine::PlayerProfile jumper;
+    for (int f = 0; f < 300; ++f)  // 10 s at 30 fps
+        jumper.ObserveFrame(1.0f / 30.0f, f % 15 == 0, f % 30 == 0, f % 2 == 0, 500.0f,
+                            static_cast<float>(f) * 6.0f);
+    const auto jt = jumper.Read();
+    Check(jt.jumpiness > 0.5f, "a frequently jumping player reads as jumpy");
+    Check(jt.dashiness > 0.5f, "a frequently dashing player reads as dashy");
+    Check(jt.standoff > 0.5f, "keeping distance reads as a high standoff");
+    Check(jt.airTime > 0.3f, "spending half the frames rising reads as high air time");
+
+    // A grounded, close-range camper who barely moves.
+    ECSEngine::PlayerProfile camper;
+    for (int f = 0; f < 300; ++f)
+        camper.ObserveFrame(1.0f / 30.0f, false, false, false, 120.0f, 100.0f);
+    const auto ct = camper.Read();
+    Check(ct.jumpiness < 0.05f && ct.dashiness < 0.05f, "a still player reads as not jumpy or dashy");
+    Check(ct.standoff < 0.35f, "fighting up close reads as a low standoff");
+    Check(ct.mobility < 0.05f, "standing still reads as low mobility");
+}
+
+void TestPredictor() {
+    std::cout << "MovementPredictor\n";
+
+    // A player running steadily to the right: the guess should lead to the right of where they are.
+    ECSEngine::MovementPredictor rightRun;
+    for (int f = 0; f <= 30; ++f) rightRun.Observe({static_cast<float>(f) * 10.0f, 0.0f});
+    const auto rightGuess = rightRun.Predict(4.0f);
+    Check(rightGuess.x > 300.0f, "a steady right run is predicted ahead to the right");
+    Check(rightRun.Confidence() > 0.9f, "a perfectly straight run is high confidence");
+
+    // A juking player who reverses direction: the predictor must trust them LESS than a straight
+    // runner, so the boss's lead is weaker. The absolute number depends on how the window happens to
+    // line up, so the property tested is the comparison, which is the real design intent.
+    ECSEngine::MovementPredictor juke;
+    for (int f = 0; f <= 15; ++f) juke.Observe({static_cast<float>(f) * 10.0f, 0.0f});   // run right
+    for (int f = 15; f >= 0; --f) juke.Observe({static_cast<float>(f) * 10.0f, 0.0f});   // reverse
+    Check(juke.Confidence() < rightRun.Confidence() - 0.2f,
+          "a reversal is trusted less than a straight run (weak lead)");
+
+    // A standing player has no trend to extrapolate.
+    ECSEngine::MovementPredictor still;
+    for (int f = 0; f <= 20; ++f) still.Observe({50.0f, 50.0f});
+    const auto stillGuess = still.Predict(4.0f);
+    Check(std::abs(stillGuess.x - 50.0f) < 0.001f && std::abs(stillGuess.y - 50.0f) < 0.001f,
+          "a still player is predicted where they stand");
+}
+
+}  // namespace
+
+int main() {
+    TestPathGrid();
+    TestProfiler();
+    TestPredictor();
+    std::cout << (gFailures == 0 ? "ALL CHECKS PASSED\n" : "CHECKS FAILED\n");
+    return gFailures == 0 ? 0 : 1;
 }
