@@ -77,6 +77,7 @@ xcuserdata/
 cmake-build-*/
 .DS_Store
 build/
+build-linux/
 
 # The lab image builds against the bundled SFML, and cmake/ImportSFML.cmake stops at configure time
 # if these shared objects are missing. They ship with the course's SFML bundle, so they are tracked

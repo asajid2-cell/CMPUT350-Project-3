@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <string>
@@ -82,6 +83,10 @@ public:
 
 private:
     bool StartPressed() const {
+        // Headless/CI runs set AUTOPLAY, which means "start the level and let the in-app pilot drive".
+        // Pressing start straight away lets a test harness reach the world without any OS-level input
+        // injection, which is unreliable inside a virtual display.
+        if (std::getenv("AUTOPLAY") != nullptr) return true;
         // The engine writes key bits into the scene's input entities, but a menu has no entity to
         // hold them. Read the key directly here -- this is the one place a scene may poll SFML,
         // because it owns no player and so has nothing in the ECS to read.

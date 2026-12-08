@@ -89,7 +89,7 @@ class Registry {
     }
 
     inline decltype(auto) operator[](size_t t) const {
-        return assert(valid(t));
+        assert(valid(t));
         return mComponents[mTags[t]];
     }
 

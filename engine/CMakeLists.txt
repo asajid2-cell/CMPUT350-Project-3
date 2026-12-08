@@ -1,7 +1,14 @@
+# The bundled SFML under extern/ is the default on the Ubuntu 20.04 lab image, which pins GCC 9.4.0.
+# On any other Linux GCC the FetchContent path below would try to clone SFML from GitHub, which fails
+# offline. -DPLATFORMER_USE_BUNDLED_SFML=ON forces the bundled bundle instead, so an offline Linux box
+# (e.g. a WSL image with no network) can still build. It is OFF by default so the lab behaviour is
+# unchanged.
+option(PLATFORMER_USE_BUNDLED_SFML "Use the bundled SFML in extern/ instead of fetching it" OFF)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux"
     AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$"
-    AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
-    AND CMAKE_CXX_COMPILER_VERSION VERSION_EQUAL "9.4.0")
+    AND ((CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_EQUAL "9.4.0")
+         OR PLATFORMER_USE_BUNDLED_SFML))
     include(${CMAKE_SOURCE_DIR}/cmake/ImportSFML.cmake)
 else()
     include(FetchContent)

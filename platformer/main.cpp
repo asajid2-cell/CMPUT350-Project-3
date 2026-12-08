@@ -15,6 +15,7 @@
 #include <vector>
 #include "AnimationComponent.h"
 #include "AISystem.h"
+#include "AutoplaySystem.h"
 #include "CameraSystem.h"
 #include "CollisionComponent.h"
 #include "CollisionLateSystem.h"
@@ -53,6 +54,7 @@
 #include "ScoreSystem.h"
 #include "SoundNames.h"
 #include "SpawnComponent.h"
+#include "SpawnIndicatorSystem.h"
 #include "SpawnSystem.h"
 #include "SpriteComponent.h"
 #include "SpriteManager.h"
@@ -129,24 +131,26 @@ static constexpr float kCameraY = 512.0f;
 // Draw layers, low to high. The sprite system uses these for sorting only; scroll speed is the
 // per-sprite parallax below. The three sky layers sit behind the world, the world and player share
 // the play plane, and the HUD is screen-space so its layer just keeps it on top.
-static constexpr int kLayerSkyFar = 0;   // hills, slowest
-static constexpr int kLayerSkyMid = 1;   // more hills
-static constexpr int kLayerSkyNear = 2;  // the closest ridge
-static constexpr int kLayerWorld = 3;
-static constexpr int kLayerPlayer = 4;
-static constexpr int kLayerHud = 5;
+static constexpr int kLayerSkyBack = 0;  // the sky backdrop itself, opaque
+static constexpr int kLayerSkyFar = 1;   // distant mesas, slowest moving
+static constexpr int kLayerSkyMid = 2;   // the middle distance
+static constexpr int kLayerSkyNear = 3;  // the foreground ridge, fastest
+static constexpr int kLayerWorld = 4;
+static constexpr int kLayerPlayer = 5;
+static constexpr int kLayerHud = 6;
 
-// Scroll speed of each background band against the camera, as a fraction of the play plane. Three
-// distinct values are what make the depth read. Wider spread than a real perspective would give,
-// on purpose: the point is that a viewer plainly sees three speeds, not that they are physical.
-static constexpr float kParallaxFar = 0.15f;
-static constexpr float kParallaxMid = 0.35f;
-static constexpr float kParallaxNear = 0.65f;
+// Scroll speed of each background band against the camera, as a fraction of the play plane. The pack
+// ships these speeds as the values that read correctly: sky pinned, far barely drifts, middle halfway,
+// near moves almost with the world. Three plainly different speeds is what makes the depth read.
+static constexpr float kParallaxBack = 0.0f;   // the opaque sky backdrop never moves
+static constexpr float kParallaxFar = 0.2f;
+static constexpr float kParallaxMid = 0.5f;
+static constexpr float kParallaxNear = 0.85f;
 
-// The colour the window is cleared to. The sky bands are hills with transparent above them, so the
-// clear colour is what shows through as sky. It matches the far band's fill, so a band that scrolls
-// out of the view leaves the same colour behind rather than a seam against black.
-const sf::Color kSkyColour(180, 132, 0);
+// The colour the window is cleared to. The back sky layer is opaque and covers the whole view, so this
+// only shows for a frame if that layer is ever missing; it is a dusk blue from the sky art so the
+// seam, if one appears, is invisible rather than a band of ochre.
+const sf::Color kSkyColour(96, 150, 205);
 
 #define COMPONENTS                                                                             \
     ECSEngine::LocationComponent, ECSEngine::MovementComponent, ECSEngine::CollisionComponent, \
@@ -235,7 +239,7 @@ using Engine = ECSEngine::ECSEngine<COMPONENTS>;
 // and the spawner symbol S gets a SpawnComponent instead of a collider.
 void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<COMPONENTS>& entityManager,
              const std::string& path, const std::string& file, int layer, float parallax = 1.0f,
-             char onlySymbol = '\0') {
+             char onlySymbol = '\0', float parallaxY = 1.0f, float gridScale = 0.0f) {
     std::fstream fs;
     fs.open(std::filesystem::path{path} / std::filesystem::path{file}, std::fstream::in);
     assert(!fs.fail());
@@ -275,8 +279,15 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
         std::string file_path = (std::filesystem::path{path} / std::filesystem::path{current_parse}).string();
 
 
+        // Read the numeric fields outside the assert. An assert is compiled out in a Release build
+        // (NDEBUG), and a read done inside it would vanish with it, leaving every rect 0x0 -- the
+        // whole map then registers zero-size sprites and nothing draws. Keep the parse unconditional.
         std::vector<float> pts(hasBounds ? 8 : 4,0.0f);
-        for (auto& f : pts) assert(line_stream >> f);
+        for (auto& f : pts) {
+            const bool read = static_cast<bool>(line_stream >> f);
+            assert(read);
+            (void)read;
+        }
 
         ECSEngine::Rect textRect{{pts[0],pts[1]},pts[2],pts[3]};
 
@@ -311,6 +322,11 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
 
     ECSEngine::Point2D origin{pts[0], pts[1]};
     float scale = pts[2]; // WARNING: assuming that given tile <width> <height>, <width> = <height>. Because our scaling doest change between x adn y
+    // The background bands ship as 384x216 pixel art meant to be scaled up. The map loader uses one
+    // number for both the cell spacing and the sprite's draw size, so for the background it is set to
+    // the final on-screen size (native 384 x 4 = 1536) rather than the file's 384 grid. The world grid
+    // keeps its own 64-pixel tiles.
+    if (gridScale > 0.0f) scale = gridScale;
     ECSEngine::Point2D worldTileSize{pts[4], pts[5]};
     ECSEngine::Point2D tileSize{pts[2], pts[3]};
 
@@ -341,9 +357,10 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
             // The three sky bands run through the vignette shader, which darkens the screen edges so
             // the play area reads as lit from the middle. The world and player stay unshaded: a
             // vignette over the tiles would dim the ground under the player's feet.
-            const bool isSky = layer == kLayerSkyFar || layer == kLayerSkyMid || layer == kLayerSkyNear;
+            const bool isSky = layer == kLayerSkyBack || layer == kLayerSkyFar ||
+                               layer == kLayerSkyMid || layer == kLayerSkyNear;
             ECSEngine::SpriteComponent sprite{c[symbol].id, {ECSEngine::Point2D{0.0f, 0.0f}, scale, scale},
-                                              true, layer, isSky ? "vignette" : "", parallax};
+                                              true, layer, isSky ? "vignette" : "", parallax, parallaxY};
             ECSEngine::LocationComponent loc{cellLoc};
 
             const ECSEngine::EntityID id = entityManager.CreateEntity("tile");
@@ -423,9 +440,13 @@ static ECSEngine::PathGrid BuildWorldGrid(const std::string& path) {
     std::string line;
 
     // Version line, then a dictionary of "symbol file x y w h offsetX offsetY boxW boxH" rows up to
-    // the "map ..." line. A symbol is solid unless it is a flag, the exit or the spawner.
+    // the "map ..." line. A symbol blocks the path unless it is a flag, the exit or the spawner.
+    // The spike bed ('x') is tracked separately as a hazard: it blocks the path like a wall, but it
+    // must also never be a FOOTING - the empty cells directly above it would otherwise read as
+    // standable floor and the pathfinder would walk zombies onto the spikes to their death.
     std::getline(fs, line);
     std::unordered_map<char, bool> solidSymbol;
+    std::unordered_map<char, bool> hazardSymbol;
     std::getline(fs, line);
     while (line.substr(0, 3) != "map") {
         std::stringstream row{line};
@@ -434,6 +455,7 @@ static ECSEngine::PathGrid BuildWorldGrid(const std::string& path) {
         if (!sym.empty()) {
             const char s = sym[0];
             solidSymbol[s] = (s != 'F' && s != 'E' && s != 'S');
+            hazardSymbol[s] = (s == 'x');
         }
         std::getline(fs, line);
     }
@@ -455,19 +477,24 @@ static ECSEngine::PathGrid BuildWorldGrid(const std::string& path) {
     const int rows = static_cast<int>(pts[5]);
 
     std::vector<uint8_t> solid(static_cast<size_t>(cols) * static_cast<size_t>(rows), 0);
+    std::vector<uint8_t> hazard(static_cast<size_t>(cols) * static_cast<size_t>(rows), 0);
     for (int r = 0; r < rows; ++r) {
         std::getline(fs, line);
         if (!line.empty() && line.back() == '\r') line.pop_back();
         for (int c = 0; c < cols && c < static_cast<int>(line.size()); ++c) {
             const char sym = line[static_cast<size_t>(c)];
+            const size_t at = static_cast<size_t>(r) * static_cast<size_t>(cols) +
+                              static_cast<size_t>(c);
             const auto found = solidSymbol.find(sym);
             // '.' and unknown symbols are empty; a known solid symbol marks the cell.
-            if (found != solidSymbol.end() && found->second)
-                solid[static_cast<size_t>(r) * static_cast<size_t>(cols) + static_cast<size_t>(c)] = 1;
+            if (found != solidSymbol.end() && found->second) solid[at] = 1;
+            const auto haz = hazardSymbol.find(sym);
+            if (haz != hazardSymbol.end() && haz->second) hazard[at] = 1;
         }
     }
 
     grid.Build(cols, rows, tile, origin, solid);
+    grid.SetHazards(hazard);
     return grid;
 }
 
@@ -644,9 +671,17 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
     // speeds are what make the background read as depth; the base is what stops a gap opening
     // between bands when one scrolls faster and leaves the square behind. The world is one pass at
     // the play plane (parallax 1.0), so it moves exactly with the player.
-    LoadMap(spriteManager, entityManager, gResourcePath, "sky-base.map", kLayerSkyFar, kParallaxFar);
-    LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyMid, kParallaxMid, 'h');
-    LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyNear, kParallaxNear, 'm');
+    // Four stacked background layers from the SpritePilot desert pack (CC0). Each is one row of a
+    // 12-cell-wide map, so the strip is 12 x 384 x 4 = 18,432 world units across, far wider than the
+    // level; the art repeats sideways without a seam. They are drawn biggest-to-smallest and each
+    // scrolls at its own speed so they slide against one another. Vertically they are pinned
+    // (parallaxY 0): the camera follows the player's jumps, and a band that moved with it would bob
+    // and slide the sky out of frame. The horizon stays put. The grid scale is 4 so the 384-pixel art
+    // fills the screen at four times its native size.
+    LoadMap(spriteManager, entityManager, gResourcePath, "bg-sky.map",  kLayerSkyBack, kParallaxBack, '\0', 0.0f, 1536.0f);
+    LoadMap(spriteManager, entityManager, gResourcePath, "bg-far.map",  kLayerSkyFar,  kParallaxFar,  '\0', 0.0f, 1536.0f);
+    LoadMap(spriteManager, entityManager, gResourcePath, "bg-mid.map",  kLayerSkyMid,  kParallaxMid,  '\0', 0.0f, 1536.0f);
+    LoadMap(spriteManager, entityManager, gResourcePath, "bg-near.map", kLayerSkyNear, kParallaxNear, '\0', 0.0f, 1536.0f);
     LoadMap(spriteManager, entityManager, gResourcePath, "world.map", kLayerWorld);
     // Load maps
     // Layer order: sky behind the world, gameplay sprites in front of both. The parallax factor in
@@ -823,6 +858,13 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
         cameraComponent.position = {kPlayerStartX, kCameraY};
         cameraComponent.worldUnitsPerPixel = 1.0f;
         cameraComponent.speed = 1.0f;
+        // Look a little below the player so the ground beneath them -- and the platform they are
+        // jumping toward -- stays on screen. Clamped to the level's vertical span so the view never
+        // leaves the map: top edge is world y 0 (row 0 of the map), bottom is the spike floor, and the
+        // window is 768 tall, so the centre may range from 384 (top of the map) to 896-384 = 512.
+        cameraComponent.lookDownBias = 90.0f;
+        cameraComponent.minCenterY = 384.0f;
+        cameraComponent.maxCenterY = 512.0f;
 
         ECSEngine::CameraFollower follower{};
         follower.entityID = player;
@@ -834,12 +876,11 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
     // Add all systems to the scene, in the order they run.
     auto& sm = gameplay->GetSystemManager();
     sm.AddSystem(std::make_unique<ECSEngine::CollisionLateSystem<COMPONENTS>>());
+    // In-app test pilot (only active with the AUTOPLAY env var). It writes the player's own input bits
+    // before the InputSystem reads them, so a test drives the real player code without sending any
+    // synthetic input to the operating system.
+    sm.AddSystem(std::make_unique<ECSEngine::AutoplaySystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::InputSystem<COMPONENTS>>());
-    // A* zombie brains. Runs before gravity and movement because it only writes velocity; the
-    // movement systems turn that into position this same frame. It is given the level's tile grid.
-    auto pathSystem = std::make_unique<ECSEngine::PathfindingSystem<COMPONENTS>>();
-    pathSystem->SetGrid(BuildWorldGrid(gResourcePath));
-    sm.AddSystem(std::move(pathSystem));
     sm.AddSystem(std::make_unique<ECSEngine::GravitySystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::MovementSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::MovementAnimationSystem<COMPONENTS>>());
@@ -853,10 +894,22 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
     sm.AddSystem(std::make_unique<ECSEngine::ParticleSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpriteSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpawnSystem<COMPONENTS>>());
+    // Draws the spawn telegraph lights after the spawn system updates their state, and after the
+    // sprite pass so the glow sits on top of the world.
+    sm.AddSystem(std::make_unique<ECSEngine::SpawnIndicatorSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::EnemyMovementSystem<COMPONENTS>>());
     // Ali's enemy AI: zombies walk toward the player and stop at ledge edges, using the tile matrix
     // to know where the floor is. Added before the HUD so it only steers, never draws.
     sm.AddSystem(std::make_unique<ECSEngine::AISystem<COMPONENTS>>(GetTileMatrix(gResourcePath, "world.map"), player));
+    // A* walker brain, added AFTER the AI so it can take over the key bits when it has a real route.
+    // It presses left/right and jump; the InputSystem next frame turns those into real, gravity-driven
+    // movement - so a chasing zombie jumps and falls like the player, never floats. It only writes
+    // keys, never velocity.
+    auto pathSystem = std::make_unique<ECSEngine::PathfindingSystem<COMPONENTS>>();
+    pathSystem->SetGrid(BuildWorldGrid(gResourcePath));
+    pathSystem->SetBodySize(SpriteUtilities::kZombieSizeX, SpriteUtilities::kZombieSizeY);
+    pathSystem->SetPlayerHeight(SpriteUtilities::kPlayerSizeY);
+    sm.AddSystem(std::move(pathSystem));
     // Draws the quota bar, timer and flag count over the scene.
     sm.AddSystem(std::make_unique<ECSEngine::HudSystem<COMPONENTS>>(font));
     // Decides win/lose and, on an end, pushes the end card with a snapshot of the run.
