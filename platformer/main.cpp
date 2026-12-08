@@ -27,6 +27,7 @@
 #include "GravitySystem.h"
 #include "InputComponent.h"
 #include "InputSystem.h"
+#include "LivesComponent.h"
 #include "LocationComponent.h"
 #include "MathUtil.h"
 #include "MovementSystem.h"
@@ -73,6 +74,7 @@ static constexpr int kLayerHud = 4;
         ECSEngine::SpriteComponent, ECSEngine::SpawnComponent, ECSEngine::CameraComponent,     \
         ECSEngine::CameraFollower, ECSEngine::InputComponent, ECSEngine::GravityComponent,     \
         ECSEngine::CameraShake, ECSEngine::ScoreComponent, ECSEngine::RespawnComponent,        \
+        ECSEngine::LivesComponent,                                                              \
         ECSEngine::MovementAnimationComponent, ECSEngine::ClickComponent, ECSEngine::FromSpawnComponent, \
         ECSEngine::TimedInputComponent
 using Engine = ECSEngine::ECSEngine<COMPONENTS>;
@@ -347,6 +349,32 @@ int main(int argc, char* argv[]) {
         }
 
         entityManager.AddComponent<ECSEngine::ScoreComponent>(hud, scoreComponent);
+    }
+
+    // Setup the lives holder. It reuses the score digits' sprites and sits on the right, one digit
+    // showing the lives left; the collision system writes the number.
+    {
+        ECSEngine::LivesComponent livesComponent{};
+        livesComponent.lives = 3;
+        for (int d = 0; d < 10; ++d) {
+            const float cellY = 256.0f + static_cast<float>(9 - d) * 64.0f;
+            livesComponent.digitTextureID[d] = spriteManager.RegisterTexture(
+                gResourcePath + "/spritesheet-tiles-default.png",
+                ECSEngine::Rect{ECSEngine::Point2D{832.0f, cellY}, 64.0f, 64.0f});
+        }
+
+        // Screen space, top right, clear of the score on the left.
+        const ECSEngine::Point2D livesAt{static_cast<float>(1024) - 48.0f, 8.0f};
+        const ECSEngine::EntityID livesDigit = entityManager.CreateEntity("hud-lives");
+        ECSEngine::SpriteComponent livesSprite{livesComponent.digitTextureID[3],
+                                               {{livesAt.x, livesAt.y}, 32.0f, 32.0f}, false, kLayerHud, {}};
+        ECSEngine::LocationComponent livesLoc{{0.0f, 0.0f}};
+        entityManager.AddComponent<ECSEngine::SpriteComponent>(livesDigit, livesSprite);
+        entityManager.AddComponent<ECSEngine::LocationComponent>(livesDigit, livesLoc);
+        livesComponent.digitID = livesDigit;
+
+        const ECSEngine::EntityID livesHolder = entityManager.CreateEntity("lives");
+        entityManager.AddComponent<ECSEngine::LivesComponent>(livesHolder, livesComponent);
     }
 
     // Setup Camera. One camera entity, pinned to the player, with a fixed y from the map.

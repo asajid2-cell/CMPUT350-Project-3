@@ -16,6 +16,8 @@
 #include "Entity.h"
 #include "EntityManager.h"
 #include "InputComponent.h"
+#include "LivesComponent.h"
+#include "SpriteComponent.h"
 #include "LocationComponent.h"
 #include "MathUtil.h"
 #include "ScoreComponent.h"
@@ -58,6 +60,7 @@ public:
         auto& entities = scene->GetEntityManager();
 
         ResolveStatics(engine, entities);
+        ResolvePlayerZombie(engine, entities);
         ResolveDynamicPairs(entities);
         //CollectStars(engine, entities);
 
@@ -104,6 +107,98 @@ private:
     }
     }   
 
+    // A zombie that reaches the player costs a life. The player goes back to the spot stored on its
+    // RespawnComponent and the zombie is removed, so one contact costs exactly one life instead of
+    // draining every life in the same frame while the two boxes stay overlapped.
+    static void ResolvePlayerZombie(EngineView<Components...>* engine,
+                                    EntityManager<Components...>& entities) {
+        constexpr EntityID kNone = std::numeric_limits<EntityID>::max();
+
+        // Find the player, the lives holder and the respawn point once, outside the pair loops.
+        EntityID playerID = kNone;
+        EntityID livesID = kNone;
+        for (const Entity& entity : entities) {
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (entities.template HasComponent<CollisionComponent>(id) &&
+                entities.template GetComponent<CollisionComponent>(id).mTag ==
+                    CollisionComponent::CollisionTag::PLAYER)
+                playerID = id;
+            if (entities.template HasComponent<LivesComponent>(id)) livesID = id;
+        }
+        if (playerID == kNone || livesID == kNone) return;
+
+        auto& lives = entities.template GetComponent<LivesComponent>(livesID);
+        if (lives.gameOver) return;  // already lost, so more damage means nothing
+        if (!entities.template HasComponent<LocationComponent>(playerID)) return;
+
+        const Rect playerBox = CollisionUtil::WorldBox(
+            entities.template GetComponent<CollisionComponent>(playerID),
+            entities.template GetComponent<LocationComponent>(playerID));
+
+        EntityID hitZombie = kNone;
+        for (const Entity& entity : entities) {
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (id == playerID) continue;
+            if (!entities.template HasComponent<CollisionComponent>(id)) continue;
+            if (!entities.template HasComponent<LocationComponent>(id)) continue;
+            const auto& col = entities.template GetComponent<CollisionComponent>(id);
+            if (col.mTag != CollisionComponent::CollisionTag::ZOMBIE) continue;
+            if (col.staticEntity) continue;
+
+            const Rect zombieBox = CollisionUtil::WorldBox(
+                col, entities.template GetComponent<LocationComponent>(id));
+            if (CollisionUtil::Overlaps(playerBox, zombieBox)) {
+                hitZombie = id;
+                break;  // one hit per frame
+            }
+        }
+        if (hitZombie == kNone) return;
+
+        // Spend a life and put the player back at its spawn, stopped, so it does not keep sliding
+        // into the zombie it just touched.
+        --lives.lives;
+        if (entities.template HasComponent<RespawnComponent>(playerID))
+            entities.template GetComponent<LocationComponent>(playerID).loc =
+                entities.template GetComponent<RespawnComponent>(playerID).loc;
+        if (entities.template HasComponent<MovementComponent>(playerID))
+            entities.template GetComponent<MovementComponent>(playerID).velocity = {0.0f, 0.0f};
+
+        if (lives.lives <= 0) {
+            lives.lives = 0;
+            lives.gameOver = true;
+
+            // Game over: stop the ship moving and stop it taking input, so the last frame is a
+            // still picture instead of a corpse the player can still drive. A later scene can take
+            // it from here (a menu, a restart); this build just holds the field.
+            if (entities.template HasComponent<MovementComponent>(playerID))
+                entities.template GetComponent<MovementComponent>(playerID).velocity = {0.0f, 0.0f};
+            if (entities.template HasComponent<InputComponent>(playerID))
+                entities.template GetComponent<InputComponent>(playerID).BoundToKeyBoard = false;
+            if (entities.template HasComponent<ClickComponent>(playerID))
+                entities.template RemoveComponent<ClickComponent>(playerID);
+        }
+
+        // Keep the HUD digit in step with the lives left.
+        if (entities.template HasComponent<SpriteComponent>(lives.digitID))
+            entities.template GetComponent<SpriteComponent>(lives.digitID).textureID =
+                lives.digitTextureID[lives.lives];
+
+        // Free the spawner's slot, but only if it was counting down; -1 means unlimited.
+        if (entities.template HasComponent<FromSpawnComponent>(hitZombie)) {
+            const auto& fromSpawn = entities.template GetComponent<FromSpawnComponent>(hitZombie);
+            if (entities.IsValid(fromSpawn.spawnerID) &&
+                entities.template HasComponent<SpawnComponent>(fromSpawn.spawnerID)) {
+                auto& spawner = entities.template GetComponent<SpawnComponent>(fromSpawn.spawnerID);
+                if (spawner.totalSpawns > 0) spawner.totalSpawns++;
+            }
+        }
+        entities.RemoveEntity(hitZombie);
+
+        (void)engine;
+    }
+
     // Two loose objects that run into each other. The assignment leaves the exact behaviour open,
     // so this is an elastic swap: they push apart along the line between their centres and trade
     // velocity along that line. Bouncing off each other is more interesting to watch than passing
@@ -148,6 +243,12 @@ private:
 
                 if ((aTag == CollisionComponent::ZOMBIE) && (bTag == CollisionComponent::ZOMBIE)) continue;
 
+                // Toching the player is damage, not a bounce; ResolvePlayerZombie handles it, and
+                // excluding the pair here stops the player being flung off the zombie's velocity.
+                if ((aTag == CollisionComponent::PLAYER && bTag == CollisionComponent::ZOMBIE) ||
+                    (aTag == CollisionComponent::ZOMBIE && bTag == CollisionComponent::PLAYER))
+                    continue;
+
                 if ((aTag == CollisionComponent::ZOMBIE && bTag == CollisionComponent::BULLET) || 
                     (aTag == CollisionComponent::BULLET && bTag == CollisionComponent::ZOMBIE)) {
                         RemoveQueue.push_back(aID);
@@ -191,7 +292,9 @@ private:
             if (entities.template HasComponent<FromSpawnComponent>(entity)){
             const FromSpawnComponent& spawnComp = entities.template GetComponent<FromSpawnComponent>(entity);
             SpawnComponent& spawner = entities.template GetComponent<SpawnComponent>(spawnComp.spawnerID);
-            spawner.totalSpawns++; // the spawned entity is dead so the spawner is free to spawn more.
+            // Only give the slot back if the spawner was counting down. An unlimited spawner (-1)
+            // must stay at -1: incrementing it would reach 0, which reads as exhausted.
+            if (spawner.totalSpawns > 0) spawner.totalSpawns++;
             }
 
             entities.RemoveEntity(entity);
@@ -279,36 +382,6 @@ private:
         auto& shake = entities.template GetComponent<CameraShake>(mover);
         shake.frameLimit = kShakeFrames;
         shake.offset = {-hitVelocity.x * kShakePerSpeed, -hitVelocity.y * kShakePerSpeed};
-    }
-
-    static void ResolveHumanBulletCollision(const EntityID& bulletID, const EntityID& humanID, EntityManager<Components...>& entities, EngineView<Components...>* engine,std::vector<EntityID>& RemoveQueue){
-        const CollisionComponent& humanCollision = entities.template GetComponent<CollisionComponent>(humanID);
-        if (humanCollision.mTag == CollisionComponent::PLAYER) return; // Bullets do not collide with the player. Only zombies.
-        const CollisionComponent& bulletCollision = entities.template GetComponent<CollisionComponent>(bulletID);
-
-        const LocationComponent& humanLoc = entities.template GetComponent<LocationComponent>(humanID);
-        const LocationComponent& bulletLoc = entities.template GetComponent<LocationComponent>(bulletID);
-
-        const Rect humanBox = CollisionUtil::WorldBox(humanCollision, humanLoc);
-        const Rect bulletBox = CollisionUtil::WorldBox(bulletCollision, bulletLoc);
-
-        if (!CollisionUtil::Overlaps(humanBox, bulletBox)) return; // do nothing if enemy and bullet arent colliding.
-
-        auto KillEntity = [&entities](const EntityID& entity) -> void  {
-            if (entities.template HasComponent<FromSpawnComponent>(entity)){
-            const FromSpawnComponent& spawnComp = entities.template GetComponent<FromSpawnComponent>(entity);
-            SpawnComponent& spawner = entities.template GetComponent<SpawnComponent>(spawnComp.spawnerID);
-            spawner.totalSpawns++; // the spawned entity is dead so the spawner is free to spawn more.
-            }
-
-            entities.RemoveEntity(entity);
-
-            return;
-        }; // FIXME: this should be a more globally accessible function somwhere else.
-
-        RemoveQueue.push_back(bulletID);
-        RemoveQueue.push_back(humanID);
-
     }
 
     static void ResolveBulletStaticCollision(const EntityID& bulletID, EntityManager<Components...>& entities) {
