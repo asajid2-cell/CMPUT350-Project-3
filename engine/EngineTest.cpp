@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "MovementPredictor.h"
+#include "NemesisComponent.h"
 #include "PathGrid.h"
 #include "PlayerProfile.h"
 
@@ -160,12 +161,38 @@ void TestPredictor() {
           "a still player is predicted where they stand");
 }
 
+void TestFavouredAttack() {
+    std::cout << "NemesisComponent\n";
+    using T = ECSEngine::PlayerProfile::Tendencies;
+
+    // A player who spends the level in the air gets the anti-air ground slam (0).
+    T airy{0.0f, 0.0f, 0.8f, 0.0f, 0.5f};
+    Check(ECSEngine::ChooseFavouredAttack(airy) == 0, "an airy player draws the ground slam");
+
+    // A jumpy player, even without much air time, still reads as a jumper.
+    T jumpy{0.7f, 0.0f, 0.0f, 0.0f, 0.5f};
+    Check(ECSEngine::ChooseFavouredAttack(jumpy) == 0, "a jumpy player draws the ground slam");
+
+    // A camper who keeps their distance gets the lunge (1).
+    T camper{0.0f, 0.0f, 0.0f, 0.8f, 0.5f};
+    Check(ECSEngine::ChooseFavouredAttack(camper) == 1, "a distant camper draws the lunge");
+
+    // A player who barely moves gets the lunge even with no distance, from low mobility.
+    T rooted{0.0f, 0.0f, 0.0f, 0.0f, 0.1f};
+    Check(ECSEngine::ChooseFavouredAttack(rooted) == 1, "a rooted player draws the lunge");
+
+    // A player who runs flat out in the open gets the predictive volley (2).
+    T runner{0.1f, 0.1f, 0.1f, 0.1f, 0.9f};
+    Check(ECSEngine::ChooseFavouredAttack(runner) == 2, "a straight runner draws the volley");
+}
+
 }  // namespace
 
 int main() {
     TestPathGrid();
     TestProfiler();
     TestPredictor();
+    TestFavouredAttack();
     std::cout << (gFailures == 0 ? "ALL CHECKS PASSED\n" : "CHECKS FAILED\n");
     return gFailures == 0 ? 0 : 1;
 }
