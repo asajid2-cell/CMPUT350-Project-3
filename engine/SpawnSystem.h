@@ -44,6 +44,7 @@ inline std::mt19937& zombieRng() {
 // storage while we are iterating it.
 template <typename... Components>
 class SpawnSystem : public System<Components...> {
+    EntityID playerID{std::numeric_limits<size_t>::max()};
 public:
     const std::string& GetName() const override {
         static std::string name("SpawnSystem");
@@ -51,6 +52,19 @@ public:
     }
 
     tSystemReturn Run(EngineView<Components...>* engine, SceneView<Components...>* scene) override {
+
+        if (playerID == std::numeric_limits<size_t>::max()) {
+            auto& entities = scene->GetEntityManager();
+            for (const auto& entity :entities) {
+                if (entities.template HasComponent<CollisionComponent>(entity.GetID()) &&
+                   entities.template GetComponent<CollisionComponent>(entity.GetID()).mTag == CollisionComponent::CollisionTag::PLAYER) {
+                    playerID = entity.GetID();
+                    break;
+                }
+            }
+        }
+
+
         auto& entities = scene->GetEntityManager();
 
         struct PendingSpawn {
@@ -59,6 +73,8 @@ public:
             Point2D velocity;
         };
         std::vector<PendingSpawn> pending;
+        assert(playerID != std::numeric_limits<size_t>::max());
+        const auto& playerLoc = entities.template GetComponent<LocationComponent>(playerID).loc;
 
         // Where the player is, so a proximity-gated spawner knows whether it is in range. Found
         // once per frame from the collider tagged PLAYER -- zombies also carry an InputComponent,
@@ -86,6 +102,8 @@ public:
             auto& spawner = entities.template GetComponent<SpawnComponent>(id);
             const auto& loc = entities.template GetComponent<LocationComponent>(id);
 
+            if (playerLoc.Distance(loc.loc) > 500.0f) continue;
+
             if (spawner.totalSpawns == 0) continue;  // exhausted
 
             // A gated spawner stays dormant until the player is within its radius. The timer does not
@@ -111,9 +129,14 @@ public:
         for (const PendingSpawn& spawn : pending) {
             const EntityID zombie = entities.CreateEntity("Zombie");
 
+
+
             using namespace SpriteUtilities;
             LocationComponent zombieLoc{spawn.at};
             MovementComponent zombieMove{spawn.velocity};
+            float speedFactor = static_cast<float>(std::uniform_real_distribution<float>(1.8,3.5)(zombieRng()));
+            zombieMove.maxRunVelocity /= speedFactor;
+            zombieMove.maxAirVelocity /= speedFactor; // zombies are half as fast as the player.
             // The zombie's walk animation lives in the same atlas as everything else. The sprites
             // are registered once per zombie, which is cheap: SpriteManager returns the existing id
             // when the same file and rectangle are registered again.
@@ -121,7 +144,7 @@ public:
             // resource root in front of them.
             MovementAnimationComponent zombieAnimations =
                 GetMovementAnimation(ResourceRoot() + zombiePath, engine->GetSpriteManager(),
-                                     kZombiePixelSizeX, kZombiePixelSizeY);
+                                     kZombiePixelSizeX, kZombiePixelSizeY,speedFactor);
             // The zombie's sprite is drawn at the zombie's own box and steps through that animation.
             SpriteComponent zombieSprite{zombieAnimations.GetStationarySprite(),
                                        {{0.0f, 0.0f}, kZombieSizeX, kZombieSizeY}, true,
@@ -136,7 +159,7 @@ public:
             zombieInput.BoundToKeyBoard = false;
 
             TimedInputComponent timedInput;
-            timedInput.keydown.set(static_cast<size_t>(zombieMove.velocity.x < 0 ? sf::Keyboard::Scancode::Left : sf::Keyboard::Scancode::Right));
+            timedInput.keydown.set(static_cast<size_t>(zombieMove.velocity.x < 0 ? LEFT_BIND : RIGHT_BIND));
             timedInput.timer = 20;
 
             entities.template AddComponent<MovementAnimationComponent>(zombie, zombieAnimations);

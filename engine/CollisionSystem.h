@@ -4,6 +4,7 @@
 #include "SystemManager.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -75,6 +76,7 @@ public:
         ResolveStatics(engine, entities, effects);
         ResolveHazards(entities, effects);
         ResolvePlayerZombie(engine, entities, effects);
+        ResolvePlayerCheckPoint(engine,entities);
         ResolveDynamicPairs(entities, effects);
         CollectFlags(entities, effects);
         CullFallen(scene, entities);
@@ -148,6 +150,51 @@ private:
                              baseSize, styles->layer);
         }
     }
+    // Resolves collision between a HUMAN player and a checkpoint
+    static void ResolvePlayerCheckPoint(EngineView<Components...>* engine, EntityManager<Components...>& entities) {
+        std::vector<EntityID> gone;
+        constexpr EntityID kNone = std::numeric_limits<EntityID>::max();
+        EntityID playerID = kNone;
+
+        for (const Entity& entity : entities) { // finding the ID of the player
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (entities.template HasComponent<CollisionComponent>(id) &&
+                entities.template GetComponent<CollisionComponent>(id).mTag ==
+                    CollisionComponent::CollisionTag::PLAYER) {
+                playerID = id;
+                break;
+            }
+        }
+
+        assert(playerID != kNone && "Unable to find player entity");
+        const auto& playerCol = entities.template GetComponent<CollisionComponent>(playerID);
+        const auto& playerLoc = entities.template GetComponent<LocationComponent>(playerID);
+
+        for (auto& entity : entities) {
+            const EntityID id = entity.GetID();
+            if (!entities.IsValid(id)) continue;
+            if (!entities.template HasComponent<CollisionComponent>(id) ||
+                entities.template GetComponent<CollisionComponent>(id).mTag !=
+                    CollisionComponent::CollisionTag::CHECKPOINT) continue; // iterating through each checkpoint and checking for collision
+            const auto& checkPointCol = entities.template GetComponent<CollisionComponent>(id);
+            const auto& checkPointLoc = entities.template GetComponent<LocationComponent>(id);
+
+            const auto& playerBox = CollisionUtil::WorldBox(playerCol,playerLoc);
+            const auto& checkPointBox = CollisionUtil::WorldBox(checkPointCol,checkPointLoc);
+            if (CollisionUtil::Overlaps(playerBox,checkPointBox)) {
+                entities.template GetComponent<RespawnComponent>(playerID).loc = entities.template GetComponent<RespawnComponent>(id).loc;
+                entities.RemoveEntity(id);
+                Play(engine, SoundName::kStar);
+
+            }
+        }
+
+
+
+
+
+    }
 
     // Push every dynamic collider out of every static one, then set its contact flags.
     static void ResolveStatics(EngineView<Components...>* engine,
@@ -175,6 +222,7 @@ private:
                     ResolveBulletStaticCollision(moverID, entities, effects);
                     break;
                 case CollisionComponent::CollisionTag::UNSPECIFIED:
+                case CollisionComponent::CollisionTag::CHECKPOINT:
                     break;
             }
 
@@ -595,6 +643,7 @@ private:
     }
 
 
+
     static void ResolveHumanStaticCollision(const EntityID& moverID, EntityManager<Components...>& entities, EngineView<Components...>* engine, std::vector<PendingEffect>& effects) {
 
         auto& mover = entities.template GetComponent<CollisionComponent>(moverID);
@@ -645,6 +694,7 @@ private:
                 const Rect moverBox = CollisionUtil::WorldBox(mover, moverLoc);
                 const Rect tileBox = CollisionUtil::WorldBox(tile, tileLoc);
                 if (!CollisionUtil::Overlaps(moverBox, tileBox)) continue;
+
 
                 // Overlaps() counts a shared edge as a collision -- that is what keeps a resting
                 // collider grounded. But a zero overlap on one axis is only a *touch*, not

@@ -1,29 +1,25 @@
+#include <cassert>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
-#include <cassert>
 #include <memory>
 #include <optional>
-#include <string>
+#include <regex>
 #include <sstream>
+#include <string>
 #include <regex>
 #include <system_error>
 #include <unordered_map>
 #include <vector>
+#include "AnimationComponent.h"
+#include "AISystem.h"
 #include "CameraSystem.h"
 #include "CollisionComponent.h"
 #include "CollisionLateSystem.h"
 #include "CollisionSystem.h"
-
 #include "ECSEngine.h"
 #include "EnemyMovementSystem.h"
 #include "EntityManager.h"
-#include "AnimationComponent.h"
-
-
-#include "EnemyMovementSystem.h"
-
-
 #include "EntitySpecs.h"
 #include "GravitySystem.h"
 #include "HitFlashComponent.h"
@@ -41,6 +37,8 @@
 #include "PauseSystem.h"
 #include "TextDraw.h"
 #include "MathUtil.h"
+#include "Matrix.h"
+#include "MovementAnimationSystem.h"
 #include "MovementSystem.h"
 #include "ScoreComponent.h"
 #include "ScoreSystem.h"
@@ -50,6 +48,7 @@
 #include "SpriteComponent.h"
 #include "SpriteManager.h"
 #include "SpriteSystem.h"
+#include <memory>
 #include "MovementAnimationSystem.h"
 #include <SFML/Graphics/Color.hpp>
 #include <SFML/Graphics/Texture.hpp>
@@ -152,6 +151,75 @@ const sf::Color kSkyColour(180, 132, 0);
         ECSEngine::ProgressComponent
 using Engine = ECSEngine::ECSEngine<COMPONENTS>;
 
+// Given an NxM map of tiles. A TileMatrix is an NxM matrix of bits. Where a given matrix entry is 1 if its corresponding tile has a collision component
+// And zero otherwise. This matrix is needed by and passed to the AISystem, which uses this matrix to see if a zombie is close to the edge of its platform
+ std::unique_ptr<Matrix<bool>> GetTileMatrix(const std::string& path, const std::string& file) {
+      std::fstream fs;
+    fs.open(std::filesystem::path{path} / std::filesystem::path{file}, std::fstream::in);
+    assert(!fs.fail());
+    std::string line;
+
+    std::getline(fs, line);
+    // Trim a trailing carriage return before reading the dictionary digit. The map files are kept
+    // LF in the repo (.gitattributes), but one edited on Windows can pick up CRLF, and the CR makes
+    // the digit stop being the last character, so the load below would fail.
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const bool hasBounds = line.back() == '2';
+    assert(hasBounds);
+
+
+    std::getline(fs, line);
+    while(line.substr(0,3) != "map") std::getline(fs, line);
+
+
+    std::array<float, 6> pts = {};
+    std::string placeholder;
+    std::stringstream l{line};
+    size_t i = 0;
+    while (l >> placeholder) {
+        try {
+            pts[i] = std::stof(placeholder);
+            ++i;
+        } catch (...) {
+            // The line is "map origin 0 0 tile 64 64 size 32 12": the words are not numbers, so they
+            // throw and are skipped. Only the six numeric fields are kept, in order.
+        }
+    }
+
+    assert(i == 6);
+
+    auto tileSizeX = static_cast<int>(pts[2]);
+    auto tileSizeY = static_cast<int>(pts[3]);
+
+    auto tileCountX = static_cast<int>(pts[4]);
+    auto tileCountY = static_cast<int>(pts[5]);
+
+    auto Tiles(std::make_unique<Matrix<bool>>(tileCountY, tileCountX, tileSizeX, tileSizeY, false));
+
+     auto NoCollision = [](const char& symbol) -> bool {
+         return symbol == '.' || symbol == 'S'; // Spawners have no collision.
+     };
+    for (size_t row = 0; row < static_cast<size_t>(pts[5]); ++row) {
+        std::getline(fs, line);
+        // Same CRLF trim as above: a carriage return would make the row one character too long.
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        assert(line.size() == static_cast<size_t>(pts[4]));
+
+        for (size_t col = 0; col < static_cast<size_t>(pts[4]); ++col) {
+            const char symbol = line[col];
+            // A '.' or an undefined character is not in the dictionary, so nothing is placed there.
+             if (!NoCollision(symbol)) (*Tiles)(row,col) = true;
+
+
+
+
+
+
+        }
+    } return Tiles;
+
+ }
+
 // Loads one .map file into the engine. A dictionary of 1 is sprites only (the sky layer); 2 adds a
 // collision box per sprite (the world). Every grid cell becomes an entity at its world position,
 // and the spawner symbol S gets a SpawnComponent instead of a collider.
@@ -229,9 +297,12 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
 
     assert(i == 6);
 
+
+
     ECSEngine::Point2D origin{pts[0], pts[1]};
     float scale = pts[2]; // WARNING: assuming that given tile <width> <height>, <width> = <height>. Because our scaling doest change between x adn y
-    ECSEngine::Point2D worldSize{pts[4], pts[5]};
+    ECSEngine::Point2D worldTileSize{pts[4], pts[5]};
+    ECSEngine::Point2D tileSize{pts[2], pts[3]};
 
     
     for (size_t row = 0; row < static_cast<size_t>(pts[5]); ++row) {
@@ -267,6 +338,9 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
 
             const ECSEngine::EntityID id = entityManager.CreateEntity("tile");
 
+            entityManager.template AddComponent<ECSEngine::LocationComponent>(id, loc);
+
+
             // The spawner tile is a marker: no sprite of its own, just a SpawnComponent that the
             // spawn system counts down to make zombies. The world map draws it as a zombie frame.
             if (symbol == 'S') {
@@ -283,12 +357,22 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
                 spawner.activeRadius = kSpawnerRadius;
 
                 entityManager.template AddComponent<ECSEngine::SpawnComponent>(id, spawner);
-                entityManager.template AddComponent<ECSEngine::LocationComponent>(id, loc);
                 continue;
+            
+            // C is the symbol for a check point tile.
+            } else if (symbol == 'C') {
+                ECSEngine::RespawnComponent respawn{.loc = cellLoc};
+                ECSEngine::CollisionComponent collision;
+                const auto& info = c[symbol].bounds;
+                collision.collisionBox = {info->offset, info->width, info->height};
+                collision.staticEntity = true;
+                collision.mTag = ECSEngine::CollisionComponent::CHECKPOINT;
+                entityManager.template AddComponent<ECSEngine::RespawnComponent>(id,respawn);
+                entityManager.template AddComponent<ECSEngine::CollisionComponent>(id,collision);
+                entityManager.template AddComponent<ECSEngine::SpriteComponent>(id, sprite);
+                continue;
+                
             }
-
-            entityManager.template AddComponent<ECSEngine::SpriteComponent>(id, sprite);
-            entityManager.template AddComponent<ECSEngine::LocationComponent>(id, loc);
 
             if (hasBounds) {
                 const auto& info = c[symbol].bounds;
@@ -302,8 +386,12 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
                 collision.collisionBox = {info->offset, info->width, info->height};
                 entityManager.template AddComponent<ECSEngine::CollisionComponent>(id, collision);
             }
+
+            entityManager.template AddComponent<ECSEngine::SpriteComponent>(id, sprite);
+
+
         }
-    }
+    } 
 
 
 
@@ -410,6 +498,9 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
     LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyMid, kParallaxMid, 'h');
     LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyNear, kParallaxNear, 'm');
     LoadMap(spriteManager, entityManager, gResourcePath, "world.map", kLayerWorld);
+    // Load maps
+    // Layer order: sky behind the world, gameplay sprites in front of both. The parallax factor in
+    // SpriteSystem is derived from the layer, so the sky drifts slower than the level.
 
     // The scene has its own WindowManager (sharing the engine's window). The camera belongs to the
     // scene now, so the view centre and scale are set there, not on the engine.
@@ -606,6 +697,9 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
     sm.AddSystem(std::make_unique<ECSEngine::SpriteSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpawnSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::EnemyMovementSystem<COMPONENTS>>());
+    // Ali's enemy AI: zombies walk toward the player and stop at ledge edges, using the tile matrix
+    // to know where the floor is. Added before the HUD so it only steers, never draws.
+    sm.AddSystem(std::make_unique<ECSEngine::AISystem<COMPONENTS>>(GetTileMatrix(gResourcePath, "world.map"), player));
     // Draws the quota bar, timer and flag count over the scene.
     sm.AddSystem(std::make_unique<ECSEngine::HudSystem<COMPONENTS>>(font));
     // Decides win/lose and, on an end, pushes the end card with a snapshot of the run.

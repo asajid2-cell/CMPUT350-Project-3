@@ -36,6 +36,7 @@ struct CollisionComponent {
         BULLET,
         FLAG,       // an optional pickup; touching it collects it
         EXIT,       // the level's goal marker; the run rules read its position
+        CHECKPOINT,  // a respawn point; touching it moves the player's respawn there
         UNSPECIFIED,
     };
 

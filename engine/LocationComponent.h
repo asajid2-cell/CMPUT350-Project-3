@@ -20,6 +20,10 @@ struct LocationComponent {
 // world units per frame at the game's fixed 30 frames per second, not per second.
 struct MovementComponent {
     Point2D velocity;
+    float maxRunVelocity{15.0f};
+    float maxAirVelocity{8.0f}; // FIXME: hard coded based on constants in InputSystem.h for players
+                                // Included these so that we can modify max speed on a zombie
+
 };
 
 // The pull on an entity. GravitySystem adds acceleration to velocity every frame, so the units are
