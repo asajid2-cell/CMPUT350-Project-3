@@ -11,8 +11,6 @@
 #include <system_error>
 #include <unordered_map>
 #include <vector>
-
-#include "../cmake-build-debug/_deps/harfbuzz-src/src/hb-cplusplus.hh"
 #include "AnimationComponent.h"
 #include "AISystem.h"
 #include "CameraSystem.h"
@@ -329,6 +327,9 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
 
             const ECSEngine::EntityID id = entityManager.CreateEntity("tile");
 
+            entityManager.template AddComponent<ECSEngine::LocationComponent>(id, loc);
+
+
             // The spawner tile is a marker: no sprite of its own, just a SpawnComponent that the
             // spawn system counts down to make zombies. The world map draws it as a zombie frame.
             if (symbol == 'S') {
@@ -341,7 +342,6 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
                 spawner.totalSpawns = 5;  // keep spawning for the whole session
 
                 entityManager.template AddComponent<ECSEngine::SpawnComponent>(id, spawner);
-                entityManager.template AddComponent<ECSEngine::LocationComponent>(id, loc);
                 continue;
             
             // C is the symbol for a check point tile.
@@ -354,11 +354,10 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
                 collision.mTag = ECSEngine::CollisionComponent::CHECKPOINT;
                 entityManager.template AddComponent<ECSEngine::RespawnComponent>(id,respawn);
                 entityManager.template AddComponent<ECSEngine::CollisionComponent>(id,collision);
+                entityManager.template AddComponent<ECSEngine::SpriteComponent>(id, sprite);
+                continue;
                 
             }
-
-            entityManager.template AddComponent<ECSEngine::SpriteComponent>(id, sprite);
-            entityManager.template AddComponent<ECSEngine::LocationComponent>(id, loc);
 
             if (hasBounds) {
                 const auto& info = c[symbol].bounds;
@@ -370,6 +369,8 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
                 collision.collisionBox = {info->offset, info->width, info->height};
                 entityManager.template AddComponent<ECSEngine::CollisionComponent>(id, collision);
             }
+
+            entityManager.template AddComponent<ECSEngine::SpriteComponent>(id, sprite);
 
 
         }
