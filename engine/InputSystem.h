@@ -205,15 +205,18 @@ private:
         return s;
     }
 
-    void HandleClick(const EntityID& ID, EngineView<Components...>* engine,
+    void HandleClick(const EntityID& ID, EngineView<Components...>* /*engine*/,
                      SceneView<Components...>* scene) {
-        // Entities are the scene's; the window (for the click -> world conversion) is the engine's.
+        // Entities are the scene's, and so is the camera: the scene owns the view centre and scale
+        // that the gameplay camera system drives. Converting the click through the ENGINE's manager
+        // uses a camera that never moves (the engine's copy is only the starting point), so every
+        // shot was aimed as if the camera sat at the origin. Use the scene's manager.
         auto& entityManager = scene->GetEntityManager();
         if (!entityManager.template HasComponent<ClickComponent>(ID)) return;
 
         ClickComponent& clickComponent = entityManager.template GetComponent<ClickComponent>(ID);
         if (clickComponent.isClicked && !clickComponent.wasClicked) {
-        Point2D locationClicked = engine->GetWindowManager().WindowToWorld(clickComponent.mPosition);
+        Point2D locationClicked = scene->GetWindowManager().WindowToWorld(clickComponent.mPosition);
         const Vector2D bulletSize{5.0f,5.0f};
         LocationComponent bulletLocation = entityManager.template GetComponent<LocationComponent>(ID);
         bulletLocation.loc += {0.0f, 10.0f};//(Point2D{rect.width, rect.height} / 2.0f);

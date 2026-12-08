@@ -214,6 +214,9 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
                 const auto& info = c[symbol].bounds;
                 ECSEngine::CollisionComponent collision{};
                 collision.staticEntity = true;
+                // The x sheet is the spike bed. It is still solid (the movement code resolves against
+                // it), but anything that touches it dies instead of resting on it.
+                collision.hazard = (symbol == 'x');
                 collision.collisionBox = {info->offset, info->width, info->height};
                 entityManager.template AddComponent<ECSEngine::CollisionComponent>(id, collision);
             }

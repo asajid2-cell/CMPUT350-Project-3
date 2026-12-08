@@ -22,6 +22,7 @@ struct CollisionComponent {
     // is how a spawned bullet could read as a static tile and be skipped by the dynamic passes.
     uint8_t staticEntity : 1 = 0;  // 1 = never moves; other colliders are resolved against it
     uint8_t doesDamage : 1 = 0;    // reserved; the platformer has no damage mechanic
+    uint8_t hazard : 1 = 0;        // 1 = anything that touches it dies (spikes)
     uint8_t onGround : 1 = 0;      // touched a top face last frame
     uint8_t onCeiling : 1 = 0;     // touched a bottom face last frame
     uint8_t onLeftWall : 1 = 0;    // touched a wall on the left last frame
