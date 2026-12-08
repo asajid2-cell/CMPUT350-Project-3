@@ -20,7 +20,9 @@ namespace ECSEngine {
 // on the right. Time running out or losing the last life ends the run as a loss. A run that reaches
 // the exit with the quota full is a win, and the flags collected decide whether it was PERFECT.
 struct ProgressComponent {
-    int killQuota = 25;      // kills needed before the exit opens
+    // Kills needed before the exit opens. The level can field up to 90 zombies (15 spawners x 6) and
+    // a straight run meets ~60, so 45 forces you to engage most of the horde rather than stroll past.
+    int killQuota = 45;      // kills needed before the exit opens
     float exitX = 0.0f;      // world x of the exit marker; reaching it with the quota full wins
     float secondsTotal = 300.0f;       // the whole run, a five-minute clock
     float secondsLeft = secondsTotal;  // counts down while the gameplay scene is on top

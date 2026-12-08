@@ -4,6 +4,7 @@
 #include "SystemManager.h"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 #include "CollisionComponent.h"
@@ -13,9 +14,11 @@
 #include "Keyboard.h"
 #include "LocationComponent.h"
 #include "MathUtil.h"
+#include "ScoreComponent.h"
 #include "SoundManager.h"
 #include "SoundNames.h"
 #include "SpriteComponent.h"
+#include "WeaponUpgrade.h"
 #include "WindowManager.h"
 
 namespace ECSEngine {
@@ -30,6 +33,11 @@ const float kMaxRunVelocity = 15;
 // wide gap out of jump range: the jump arc is unchanged but it does not carry as far.
 const float kMaxAirVelocity = 8;
 const float kDashVelocity = 50;
+// The vertical component of a dash is gentler than the horizontal one. Tuned against the real frame
+// physics (see dashsim): with the burst's leftover rise zeroed at the end, 16 covers about 1.75 tiles
+// straight up - a controlled boost, a touch under a full jump's 2.08 tiles, rather than the huge
+// launch a raw speed produced. The horizontal part is unchanged.
+const float kDashVelocityY = 16;
 const float kJumpVelocity = 15;
 const float kGroundRunAcceleration = 5;
 const float kAirRunAcceleration = 4;
@@ -110,10 +118,20 @@ public:
             float& vx = movement.velocity.x;
 
             if (input.dashTimer > 0) {
-                // Mid-dash: hold the burst speed and ignore the arrow keys. Gravity is switched off
-                // for the same frames, so the dash is a straight lunge rather than an arc.
+                // Mid-dash: hold the burst speed along the stored direction (any of eight) and ignore
+                // the arrow keys. Gravity is switched off for the same frames, so the dash is a
+                // straight lunge rather than an arc.
                 --input.dashTimer;
-                vx = input.dashDir * kDashVelocity;
+                movement.velocity.x = input.dashDir * kDashVelocity;
+                movement.velocity.y = input.dashDirY * kDashVelocityY;
+                if (input.dashTimer == 0) {
+                    // Burst over: bleed most of the burst speed and kill the vertical part outright.
+                    // Otherwise a left-over upward velocity keeps climbing under the weak rising
+                    // gravity long after the dash, so a tiny vertical dash still launched the player
+                    // several tiles. Zeroing it makes the dash cover exactly its burst and no more.
+                    movement.velocity.x *= 0.3f;
+                    movement.velocity.y = 0.0f;
+                }
                 ++input.lastDash;
             } else {
                 // Arrow keys drive horizontal velocity whether or not we are airborne. Letting go
@@ -135,10 +153,21 @@ public:
                 // and rate limited so it can only fire once per kDashInterval frames.
                 const bool dashPressed = state.dash && !ReadKeys(input.lastKeydown).dash;
                 if (dashPressed && input.lastDash >= kDashInterval) {
-                    input.dashDir = vx < 0.0f ? -1.0f : 1.0f;
+                    // Eight-directional dash: aim it along whatever the player is holding. A diagonal
+                    // is normalised so it is not faster than a straight dash, and with no direction
+                    // held it falls back to the way the player is already moving (or, at a dead stop,
+                    // to the right) so the dash always goes somewhere.
+                    float ax = (state.right ? 1.0f : 0.0f) - (state.left ? 1.0f : 0.0f);
+                    float ay = (state.down ? 1.0f : 0.0f) - (state.up ? 1.0f : 0.0f);
+                    if (ax == 0.0f && ay == 0.0f) ax = vx < 0.0f ? -1.0f : 1.0f;
+                    const float len = std::sqrt(ax * ax + ay * ay);
+                    ax /= len;
+                    ay /= len;
+                    input.dashDir = ax;
+                    input.dashDirY = ay;
                     input.dashTimer = kDashFrames;
-                    vx = input.dashDir * kDashVelocity;
-                    movement.velocity.y = 0.0f;
+                    movement.velocity.x = ax * kDashVelocity;
+                    movement.velocity.y = ay * kDashVelocity;
                     if (entities.template HasComponent<GravityComponent>(id))
                         entities.template GetComponent<GravityComponent>(id).disabledTimer = kDashFrames;
                     input.lastDash = 0;
@@ -224,7 +253,7 @@ private:
         s.right = keys.test(Key::D) || keys.test(Key::Right);
         s.up    = keys.test(Key::W) || keys.test(Key::Up);
         s.down  = keys.test(Key::S) || keys.test(Key::Down);
-        s.jump  = keys.test(Key::Space) || keys.test(Key::Z);
+        s.jump  = keys.test(Key::Space) || keys.test(Key::Z) || s.up;
         s.dash  = keys.test(Key::LShift) || keys.test(Key::C);
         return s;
     }
@@ -240,30 +269,57 @@ private:
 
         ClickComponent& clickComponent = entityManager.template GetComponent<ClickComponent>(ID);
         if (clickComponent.isClicked && !clickComponent.wasClicked) {
-        Point2D locationClicked = scene->GetWindowManager().WindowToWorld(clickComponent.mPosition);
-        const Vector2D bulletSize{5.0f,5.0f};
-        LocationComponent bulletLocation = entityManager.template GetComponent<LocationComponent>(ID);
-        bulletLocation.loc += {0.0f, 10.0f};//(Point2D{rect.width, rect.height} / 2.0f);
-        CollisionComponent bulletCollision{};
-        bulletCollision.mTag = CollisionComponent::BULLET;
-        bulletCollision.staticEntity = false;
-        bulletCollision.doesDamage = true;
-        bulletCollision.onCeiling = bulletCollision.onLeftWall = bulletCollision.onGround = bulletCollision.onRightWall = false;
-        bulletCollision.collisionBox = {{0.0f,0.0f},bulletSize.x, bulletSize.y};
-    
-        MovementComponent bulletMovement{locationClicked - bulletLocation.loc};
-        bulletMovement.velocity.Normalize();
-        bulletMovement.velocity = bulletMovement.velocity * 30.0f;
-        SpriteComponent bulletSprite{clickComponent.bulletID,{{0.0f,0.0f}, bulletSize.x, bulletSize.y},true, 4, {}};
+            // The gun is whatever the kill count has bought. Read the score fresh on every click, so
+            // an upgrade applies to the very next shot with no weapon state to keep in sync.
+            int kills = 0;
+            for (const Entity& e : entityManager) {
+                const EntityID id = e.GetID();
+                if (!entityManager.template HasComponent<ScoreComponent>(id)) continue;
+                kills = entityManager.template GetComponent<ScoreComponent>(id).score;
+                break;
+            }
+            const WeaponSpec& gun = WeaponForKills(kills);
 
-        GravityComponent gravity{{1.0f, 0.0f}};
+            const Point2D target = scene->GetWindowManager().WindowToWorld(clickComponent.mPosition);
+            LocationComponent origin = entityManager.template GetComponent<LocationComponent>(ID);
+            origin.loc += {0.0f, 10.0f};
 
-        auto newBullet = entityManager.CreateEntity("Bullet");
-        entityManager.template AddComponent<LocationComponent>(newBullet, bulletLocation);
-        entityManager.template AddComponent<CollisionComponent>(newBullet, bulletCollision);
-        entityManager.template AddComponent<MovementComponent>(newBullet, bulletMovement);
-        entityManager.template AddComponent<SpriteComponent>(newBullet, bulletSprite);
+            // Aim once, then fan the volley around that line. A one-round gun fires straight down the
+            // aim; wider tiers spread their rounds evenly across the fan, so a two-round burst puts
+            // one to each side of the aim and a three-round spray adds the centre.
+            const float aimX = target.x - origin.loc.x;
+            const float aimY = target.y - origin.loc.y;
+            const float aimAngle = std::atan2(aimY, aimX);
+            const float halfSpread = gun.spread * 3.14159265f / 180.0f * 0.5f;
 
+            for (int round = 0; round < gun.bullets; ++round) {
+                float offset = 0.0f;
+                if (gun.bullets > 1) {
+                    // -1 at the first round, +1 at the last, 0 in the middle of an odd volley.
+                    const float centred = (static_cast<float>(round) - (gun.bullets - 1) * 0.5f) /
+                                          ((gun.bullets - 1) * 0.5f);
+                    offset = centred * halfSpread;
+                }
+                const float angle = aimAngle + offset;
+
+                CollisionComponent bulletCollision{};
+                bulletCollision.mTag = CollisionComponent::BULLET;
+                bulletCollision.staticEntity = false;
+                bulletCollision.doesDamage = true;
+                bulletCollision.onCeiling = bulletCollision.onLeftWall = bulletCollision.onGround =
+                    bulletCollision.onRightWall = false;
+                bulletCollision.collisionBox = {{0.0f, 0.0f}, gun.bulletSize, gun.bulletSize};
+
+                MovementComponent bulletMovement{Vector2D{std::cos(angle), std::sin(angle)} * gun.speed};
+                SpriteComponent bulletSprite{clickComponent.bulletID,
+                                             {{0.0f, 0.0f}, gun.bulletSize, gun.bulletSize}, true, 5, {}};
+
+                auto newBullet = entityManager.CreateEntity("Bullet");
+                entityManager.template AddComponent<LocationComponent>(newBullet, origin);
+                entityManager.template AddComponent<CollisionComponent>(newBullet, bulletCollision);
+                entityManager.template AddComponent<MovementComponent>(newBullet, bulletMovement);
+                entityManager.template AddComponent<SpriteComponent>(newBullet, bulletSprite);
+            }
         }
 
         clickComponent.wasClicked = clickComponent.isClicked;
