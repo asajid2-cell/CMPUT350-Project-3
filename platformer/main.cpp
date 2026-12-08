@@ -40,6 +40,7 @@
 #include "SpriteManager.h"
 #include "SpriteSystem.h"
 #include "MovementAnimationSystem.h"
+#include <SFML/Graphics/Color.hpp>
 #include <SFML/Graphics/Texture.hpp>
 
 // Where the asset folder lives at run time. Overridable with -path so the exe can be pointed at a
@@ -62,16 +63,27 @@ static constexpr float kPlayerStartY = 64.0f * 7.0f;
 // 768, so a centre of 512 frames rows 2..13 -- the playable half.
 static constexpr float kCameraY = 512.0f;
 
-// Draw layers, low to high. The sprite system uses these for both sorting and parallax, so the sky
-// is the slowest-moving layer and the HUD sits on top.
-static constexpr int kLayerSky = 0;
-static constexpr int kLayerWorld = 2;
-static constexpr int kLayerPlayer = 3;
-static constexpr int kLayerHud = 4;
+// Draw layers, low to high. The sprite system uses these for sorting only; scroll speed is the
+// per-sprite parallax below. The three sky layers sit behind the world, the world and player share
+// the play plane, and the HUD is screen-space so its layer just keeps it on top.
+static constexpr int kLayerSkyFar = 0;   // hills, slowest
+static constexpr int kLayerSkyMid = 1;   // more hills
+static constexpr int kLayerSkyNear = 2;  // the closest ridge
+static constexpr int kLayerWorld = 3;
+static constexpr int kLayerPlayer = 4;
+static constexpr int kLayerHud = 5;
 
-// How fast the sky scrolls against the camera, as a fraction of the play plane. Below 1.0 so the
-// background drifts behind the level instead of moving with it.
-static constexpr float kSkyParallax = 0.25f;
+// Scroll speed of each background band against the camera, as a fraction of the play plane. Three
+// distinct values are what make the depth read. Wider spread than a real perspective would give,
+// on purpose: the point is that a viewer plainly sees three speeds, not that they are physical.
+static constexpr float kParallaxFar = 0.15f;
+static constexpr float kParallaxMid = 0.35f;
+static constexpr float kParallaxNear = 0.65f;
+
+// The colour the window is cleared to. The sky bands are hills with transparent above them, so the
+// clear colour is what shows through as sky. It matches the far band's fill, so a band that scrolls
+// out of the view leaves the same colour behind rather than a seam against black.
+const sf::Color kSkyColour(180, 132, 0);
 
 #define COMPONENTS                                                                             \
     ECSEngine::LocationComponent, ECSEngine::MovementComponent, ECSEngine::CollisionComponent, \
@@ -87,7 +99,8 @@ using Engine = ECSEngine::ECSEngine<COMPONENTS>;
 // collision box per sprite (the world). Every grid cell becomes an entity at its world position,
 // and the spawner symbol S gets a SpawnComponent instead of a collider.
 void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<COMPONENTS>& entityManager,
-             const std::string& path, const std::string& file, int layer) {
+             const std::string& path, const std::string& file, int layer, float parallax = 1.0f,
+             char onlySymbol = '\0') {
     std::fstream fs;
     fs.open(std::filesystem::path{path} / std::filesystem::path{file}, std::fstream::in);
     assert(!fs.fail());
@@ -174,6 +187,9 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
             const char symbol = line[col];
             // A '.' or an undefined character is not in the dictionary, so nothing is placed there.
             if (c.find(symbol) == c.end()) continue;
+            // The sky map is loaded once per depth band; each pass places only its own band's
+            // symbols, so a band's cells land on that band's layer and no others.
+            if (onlySymbol != '\0' && symbol != onlySymbol) continue;
 
             // The grid cell's world position. Every entity gets its own location, which is what
             // the sprite and collision systems treat as the entity's origin.
@@ -181,10 +197,9 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
                                              origin.y + static_cast<float>(row) * scale};
 
             // The sprite's draw box is relative to the entity location, so it starts at the cell's
-            // top-left and is one tile wide and tall. The sky layer is the only one that scrolls
-            // slower than the play plane; the world has to move exactly with the player, or the
-            // floor slides out from under the feet that the physics has resting on it.
-            const float parallax = layer == kLayerSky ? kSkyParallax : 1.0f;
+            // top-left and is one tile wide and tall. Parallax is per-sprite: the caller passes the
+            // band's speed, and the world/player default to the play plane so the floor stays under
+            // the feet that the physics has resting on it.
             ECSEngine::SpriteComponent sprite{c[symbol].id, {ECSEngine::Point2D{0.0f, 0.0f}, scale, scale},
                                               true, layer, {}, parallax};
             ECSEngine::LocationComponent loc{cellLoc};
@@ -243,6 +258,7 @@ int main(int argc, char* argv[]) {
 
     // Engine test code
     Engine engine(1024, 768, "Test Engine");
+    engine.SetClearColour(kSkyColour);
 
     // Load sounds. From the editor's own sfx set: a jump for leaving the ground, a footstep for
     // landing, the gem chime for a collected star, the error blip for a wall slide, and a higher
@@ -267,10 +283,13 @@ int main(int argc, char* argv[]) {
     ECSEngine::EntityManager<COMPONENTS>& entityManager = gameplay->GetEntityManager();
     ECSEngine::SpriteManager& spriteManager = engine.GetSpriteManager();
 
-    // Load maps
-    // Layer order: sky behind the world, gameplay sprites in front of both. The parallax factor in
-    // SpriteSystem is derived from the layer, so the sky drifts slower than the level.
-    LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSky);
+    // Load maps. The sky map is read three times, once per depth band, each pass placing only that
+    // band's symbol on its own layer with its own scroll speed. Three distinct speeds are what make
+    // the background read as depth. The world is one pass at the play plane (parallax 1.0), so it
+    // moves exactly with the player and the floor stays under their feet.
+    LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyFar, kParallaxFar, 't');
+    LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyMid, kParallaxMid, 'h');
+    LoadMap(spriteManager, entityManager, gResourcePath, "sky.map", kLayerSkyNear, kParallaxNear, 'm');
     LoadMap(spriteManager, entityManager, gResourcePath, "world.map", kLayerWorld);
 
     // The scene has its own WindowManager (sharing the engine's window). The camera belongs to the
