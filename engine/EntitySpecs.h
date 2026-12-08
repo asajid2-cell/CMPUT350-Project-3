@@ -59,11 +59,21 @@ namespace SpriteUtilities {
     };
 
     [[maybe_unused]] static MovementAnimationComponent GetMovementAnimation(const std::string& playerPath ,SpriteManager& spriteManager, float pixelSizeX, float pixelSizeY){
+        // WARNING: Assumes that the sprite sizes for both left,right, and stationary are all the same.
         Animation left = GetAnimations("/Left", playerPath, spriteManager, pixelSizeX,  pixelSizeY);
         Animation right = GetAnimations("/Right", playerPath, spriteManager, pixelSizeX,  pixelSizeY);
         SpriteID stationary = spriteManager.RegisterTexture(playerPath + "/stationary.png", {{0.0f,0.0f}, pixelSizeX, pixelSizeY});
         return MovementAnimationComponent(left,right,stationary);
-    }   
+    }
+
+
+    [[maybe_unused]] static MovementAnimationComponent GetPlayerMovementAnimation(const std::string& playerPath ,SpriteManager& spriteManager){
+        // WARNING: Assumes that the sprite sizes for both left,right, and stationary are all the same.
+        Animation left = GetPlayerAnimations("/Left", playerPath, spriteManager);
+        Animation right = GetPlayerAnimations("/Right", playerPath, spriteManager);
+        SpriteID stationary = spriteManager.RegisterTexture(playerPath + "/stationary.png", {{0.0f,0.0f}, kPlayerPixelSizeX, kPlayerPixelSizeY});
+        return MovementAnimationComponent(left,right,stationary);
+    }
 
 
 }

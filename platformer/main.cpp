@@ -288,10 +288,11 @@ int main(int argc, char* argv[]) {
         // animation component swaps the sprite's id between these; the sprite's box stays put.
         player = entityManager.CreateEntity("player");
 
-        ECSEngine::MovementAnimationComponent playerAnimations =
-            SpriteUtilities::GetMovementAnimation(gResourcePath + SpriteUtilities::playerPath, spriteManager,
-                                                  SpriteUtilities::kPlayerPixelSizeX,
-                                                  SpriteUtilities::kPlayerPixelSizeY);
+        ECSEngine::MovementAnimationComponent playerAnimations = SpriteUtilities::GetPlayerMovementAnimation(gResourcePath + SpriteUtilities::playerPath, engine.GetSpriteManager());
+        // The reason we have a specialized function for getting the MovementAnimation component of the PLAYER
+        // Is that I made a mistake in that the player's sprites for looking left/right arent the same size as its stationary sprite
+        // So this function incorporates the hardcoded pixel sizes of the left/right sprites.
+        // Reaaally bad practice but it works for now and it won't affect anything else.
         const ECSEngine::SpriteID stationarySprite = playerAnimations.GetStationarySprite();
 
         ECSEngine::LocationComponent playerLoc{{kPlayerStartX, kPlayerStartY}};
