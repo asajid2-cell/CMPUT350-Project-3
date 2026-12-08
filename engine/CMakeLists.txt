@@ -39,6 +39,7 @@ set(ECS_COMPONENT_FILES
     SpawnComponent.h
     SpriteComponent.h
     AnimationComponent.h
+    HitFlashComponent.h
 )
 
 set(ECS_SYSTEM_FILES
@@ -53,6 +54,7 @@ set(ECS_SYSTEM_FILES
     InputSystem.h
     MovementAnimationSystem.h
     EnemyMovementSystem.h
+    HitFlashSystem.h
 )
 
 set(ECS_MANAGER_FILES

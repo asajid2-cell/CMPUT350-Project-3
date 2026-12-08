@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <string>
 #include <vector>
 
 #include "EntityManager.h"
+#include "HitFlashComponent.h"
 #include "LocationComponent.h"
 #include "MathUtil.h"
 #include "Scene.h"
@@ -49,11 +51,15 @@ public:
         auto& spriteManager = engine->GetSpriteManager();
         auto& shaderManager = engine->GetShaderManager();
 
-        // One sprite ready to batch: the key it sorts on, and its four corners.
+        // One sprite ready to batch: the key it sorts on, its four corners, and the uniforms its
+        // shader needs this frame. The uniforms are read off the first sprite in a run, so a shader
+        // whose per-entity values differ between sprites would need the run split by value too --
+        // true of the player's hit flash (one entity) and the sky vignette (one shared strength).
         struct Drawable {
             int layer;
             const std::string* shader;
             sf::Vertex quad[4];
+            float flashStrength = 0.0f;  // hit_flash: 0 = no flash, 1 = full
         };
 
         std::vector<Drawable> drawables;
@@ -86,6 +92,10 @@ public:
             Drawable d;
             d.layer = sprite.layer;
             d.shader = &sprite.shaderName;
+            // The flash is per-entity state; copy it onto the drawable so the batch can set the
+            // shader uniform from whichever sprite it drew first.
+            if (entities.template HasComponent<HitFlashComponent>(id))
+                d.flashStrength = entities.template GetComponent<HitFlashComponent>(id).flashStrength;
             BuildQuad(onScreen, spriteManager.GetAtlasRect(sprite.textureID),
                       spriteManager.GetTexture().getSize(), d.quad);
             drawables.push_back(d);
@@ -104,6 +114,9 @@ public:
         while (i < drawables.size()) {
             const int layer = drawables[i].layer;
             const std::string& shaderName = *drawables[i].shader;
+            // Read once from the run's first sprite; see the Drawable note on why uniforms are per
+            // run rather than per sprite.
+            const float firstFlash = drawables[i].flashStrength;
 
             sf::VertexArray batch(sf::PrimitiveType::Triangles);
             while (i < drawables.size() && drawables[i].layer == layer &&
@@ -125,12 +138,38 @@ public:
             states.texture = &spriteManager.GetTexture();
             states.coordinateType = sf::CoordinateType::Normalized;
             if (!shaderName.empty()) {
-                if (sf::Shader* shader = shaderManager.GetShader(shaderName)) states.shader = shader;
+                if (sf::Shader* shader = shaderManager.GetShader(shaderName)) {
+                    states.shader = shader;
+                    // Push this run's uniforms before the draw. A shader that takes none simply
+                    // ignores the calls; a run whose name was never registered draws unshaded.
+                    SetRunUniforms(shaderName, firstFlash, window, shaderManager);
+                }
             }
             window.GetWindow()->draw(batch, states);
         }
 
         return kContinue;
+    }
+
+    // Push the uniforms a named shader needs for this run. Only the shaders this game ships are
+    // handled; any other name is left to whatever it defaults to, so registering a new shader does
+    // not require editing this function unless it takes uniforms.
+    static void SetRunUniforms(const std::string& shaderName, float flashStrength,
+                               const WindowManager& window, ShaderManager& shaders) {
+        if (shaderName == "hit_flash") {
+            // White tint, and the flash strength the component decayed this frame.
+            shaders.SetUniform(shaderName, "tintColor", sf::Glsl::Vec4(1.0f, 1.0f, 1.0f, 1.0f));
+            shaders.SetUniform(shaderName, "flashStrength", flashStrength);
+        } else if (shaderName == "vignette") {
+            const Rect bounds = window.GetWindowBounds();
+            const sf::Glsl::Vec2 centre(bounds.width * 0.5f, bounds.height * 0.5f);
+            // Corner radius: half the diagonal, so the falloff reaches the corners at strength 1.
+            const float radius = 0.5f * std::sqrt(bounds.width * bounds.width +
+                                                  bounds.height * bounds.height);
+            shaders.SetUniform(shaderName, "vignetteStrength", 0.45f);
+            shaders.SetUniform(shaderName, "screenCentre", centre);
+            shaders.SetUniform(shaderName, "screenRadius", radius);
+        }
     }
 
     // Builds the four corners of one sprite quad: screen-space positions and atlas UVs. Split out

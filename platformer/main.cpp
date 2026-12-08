@@ -26,6 +26,8 @@
 
 #include "EntitySpecs.h"
 #include "GravitySystem.h"
+#include "HitFlashComponent.h"
+#include "HitFlashSystem.h"
 #include "InputComponent.h"
 #include "InputSystem.h"
 #include "LivesComponent.h"
@@ -133,7 +135,7 @@ const sf::Color kSkyColour(180, 132, 0);
         ECSEngine::CameraShake, ECSEngine::ScoreComponent, ECSEngine::RespawnComponent,        \
         ECSEngine::LivesComponent,                                                              \
         ECSEngine::MovementAnimationComponent, ECSEngine::ClickComponent, ECSEngine::FromSpawnComponent, \
-        ECSEngine::TimedInputComponent
+        ECSEngine::TimedInputComponent, ECSEngine::HitFlashComponent
 using Engine = ECSEngine::ECSEngine<COMPONENTS>;
 
 // Loads one .map file into the engine. A dictionary of 1 is sprites only (the sky layer); 2 adds a
@@ -241,8 +243,12 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
             // top-left and is one tile wide and tall. Parallax is per-sprite: the caller passes the
             // band's speed, and the world/player default to the play plane so the floor stays under
             // the feet that the physics has resting on it.
+            // The three sky bands run through the vignette shader, which darkens the screen edges so
+            // the play area reads as lit from the middle. The world and player stay unshaded: a
+            // vignette over the tiles would dim the ground under the player's feet.
+            const bool isSky = layer == kLayerSkyFar || layer == kLayerSkyMid || layer == kLayerSkyNear;
             ECSEngine::SpriteComponent sprite{c[symbol].id, {ECSEngine::Point2D{0.0f, 0.0f}, scale, scale},
-                                              true, layer, {}, parallax};
+                                              true, layer, isSky ? "vignette" : "", parallax};
             ECSEngine::LocationComponent loc{cellLoc};
 
             const ECSEngine::EntityID id = entityManager.CreateEntity("tile");
@@ -314,9 +320,11 @@ int main(int argc, char* argv[]) {
         sounds.RegisterSound(gResourcePath + "/sfx_jump-high.ogg", ECSEngine::SoundName::kDash);
     }
 
-    // Shaders. Nothing uses one yet -- the sprite system still draws sprite by sprite -- so this only
-    // proves the manager loads a file and hands it back.
+    // Shaders. tint.frag is the manager's smoke test (a plain multiply) and is not applied to
+    // anything; the two the game actually uses are the player's hit flash and the sky's vignette.
     engine.GetShaderManager().RegisterShader(gResourcePath + "/tint.frag", "tint");
+    engine.GetShaderManager().RegisterShader(gResourcePath + "/hit_flash.frag", "hit_flash");
+    engine.GetShaderManager().RegisterShader(gResourcePath + "/vignette.frag", "vignette");
     assert(engine.GetShaderManager().GetShader("tint") != nullptr);
 
     // Create the gameplay scene. Everything the game draws and updates lives in this scene's own
@@ -360,9 +368,13 @@ int main(int argc, char* argv[]) {
         ECSEngine::MovementComponent playerMove{{0.0f, 0.0f}};
         constexpr float kMultipliedPlayerSizex = SpriteUtilities::kPlayerSizeX;
         constexpr float kMultipliedPlayerSizey = SpriteUtilities::kPlayerSizeY;
+        // The player is the one sprite that runs through the hit-flash shader: a flash of white
+        // when a zombie or a spike takes a life. The shader draws the sprite normally while the
+        // HitFlashComponent's strength is 0, so the cost is one extra draw path, not a visible
+        // change in the common case.
         ECSEngine::SpriteComponent playerSpriteComp{
             stationarySprite, {ECSEngine::Point2D{0.0f, 0.0f}, kMultipliedPlayerSizex, kMultipliedPlayerSizey}, true,
-            kLayerPlayer, {}};
+            kLayerPlayer, "hit_flash"};
 
         ECSEngine::CollisionComponent playerCollision{};
         playerCollision.collisionBox = {{0.0f, 0.0f}, kMultipliedPlayerSizex, kMultipliedPlayerSizey};
@@ -387,6 +399,10 @@ int main(int argc, char* argv[]) {
         entityManager.AddComponent<ECSEngine::CameraShake>(player, playerShake);
         entityManager.AddComponent<ECSEngine::RespawnComponent>(player, playerSpawn);
         entityManager.AddComponent<ECSEngine::ClickComponent>(player, playerClick);
+
+        // Off by default; the collision system starts it when a hit takes a life.
+        ECSEngine::HitFlashComponent playerFlash{};
+        entityManager.AddComponent<ECSEngine::HitFlashComponent>(player, playerFlash);
     }
 
     // Setup score component. The HUD digit sprites come from the tiles sheet, which is where the
@@ -475,6 +491,7 @@ int main(int argc, char* argv[]) {
     sm.AddSystem(std::make_unique<ECSEngine::CollisionSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::ScoreSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::CameraSystem<COMPONENTS>>());
+    sm.AddSystem(std::make_unique<ECSEngine::HitFlashSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpriteSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpawnSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::EnemyMovementSystem<COMPONENTS>>());

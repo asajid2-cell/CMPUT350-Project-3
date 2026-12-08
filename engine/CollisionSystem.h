@@ -15,6 +15,7 @@
 #include "ECSEngine.h"
 #include "Entity.h"
 #include "EntityManager.h"
+#include "HitFlashComponent.h"
 #include "InputComponent.h"
 #include "LivesComponent.h"
 #include "SpriteComponent.h"
@@ -38,6 +39,10 @@ const float kStarBounceDamping = 0.72f;
 
 // Below this speed a bouncing object stops instead of jittering against the wall forever.
 const float kStarRestSpeed = 0.35f;
+
+// How long the player's hit flash runs. At 30 fps this is about a third of a second -- long enough
+// to read, short enough not to smear over the respawn.
+const int kHitFlashFrames = 10;
 
 // Runs after movement, so every box is already at its new position. Three passes:
 //
@@ -216,6 +221,14 @@ private:
         if (lives.gameOver) return;
 
         --lives.lives;
+
+        // Kick the hit flash. The shader draws white for a few frames and fades, which is the only
+        // feedback that the hit landed once the player has already been teleported back to spawn.
+        if (entities.template HasComponent<HitFlashComponent>(playerID)) {
+            auto& flash = entities.template GetComponent<HitFlashComponent>(playerID);
+            flash.framesLeft = flash.totalFrames = kHitFlashFrames;
+        }
+
         if (entities.template HasComponent<RespawnComponent>(playerID))
             entities.template GetComponent<LocationComponent>(playerID).loc =
                 entities.template GetComponent<RespawnComponent>(playerID).loc;
@@ -592,8 +605,6 @@ private:
             // after every tile is considered -- inside the tile loop it fires again for each floor
             // tile the player overlaps. Only the player lands audibly; a settling star does not.
             if (isPlayer && !wasOnGround && mover.onGround) Play(engine, SoundName::kLand);
-        
-
     }
 };
 

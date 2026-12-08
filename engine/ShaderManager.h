@@ -33,6 +33,14 @@ public:
     // True when a shader is registered under this name.
     bool HasShader(const std::string& shaderName) const;
 
+    // One-shot uniform updates for a named shader. The sprite system sets these per batch every
+    // frame (a flash strength that decays, a vignette that follows the window), so the values are
+    // pushed each draw rather than stored on the shader. A name that was never registered is a
+    // no-op, matching the "a missing shader just draws unshaded" rule above.
+    void SetUniform(const std::string& shaderName, const std::string& uniform, float value);
+    void SetUniform(const std::string& shaderName, const std::string& uniform, const sf::Glsl::Vec2& value);
+    void SetUniform(const std::string& shaderName, const std::string& uniform, const sf::Glsl::Vec4& value);
+
 private:
     std::unordered_map<std::string, sf::Shader> mShaders;
 };
