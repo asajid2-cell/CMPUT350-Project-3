@@ -50,6 +50,20 @@ public:
     // Removes the scene on top of the stack. Takes effect at the end of the frame, so a system can
     // call it and still finish the frame safely.
     virtual void PopScene() = 0;
+
+    // Scenes below the top one may still draw. A pause screen sets this on itself so the game it
+    // covers keeps showing through; a menu does not, so the game underneath is hidden. Read by the
+    // engine once per frame.
+    virtual void SetTransparentDraw(bool transparent) = 0;
+    virtual bool GetTransparentDraw() const = 0;
+
+    // True while the scene this system belongs to is not the top of the stack. Input systems check
+    // it so a covered scene (the game under a pause screen) does not keep acting on held keys.
+    virtual bool IsSceneActive() const = 0;
+
+    // The last mouse position the engine saw, in screen pixels. A menu reads it for hover; the
+    // click flag itself still flows through ClickComponent.
+    virtual Point2D GetMousePosition() const = 0;
 };
 
 // The engine owns the window and the shared resource managers, and runs the scene stack. Each frame
@@ -79,6 +93,17 @@ public:
 
     std::shared_ptr<SceneView<Components...>> GetScene() override { return mScenes.back(); }
 
+    void SetTransparentDraw(bool transparent) override {
+        if (!mScenes.empty()) mScenes.back()->SetTransparentDraw(transparent);
+    }
+    bool GetTransparentDraw() const override {
+        return !mScenes.empty() && mScenes.back()->WantsTransparentDraw();
+    }
+    bool IsSceneActive() const override {
+        return !mScenes.empty() && !mScenes.back()->IsCovered();
+    }
+    Point2D GetMousePosition() const override { return mMousePosition; }
+
     std::shared_ptr<SceneView<Components...>> MakeScene() override {
         return std::shared_ptr<SceneView<Components...>>(new ECSScene<Components...>(mWindowManager));
     }
@@ -106,6 +131,8 @@ private:
 
     sf::Color mClearColour = sf::Color::Black;  // what the window is cleared to each frame
 
+    Point2D mMousePosition{0.0f, 0.0f};  // last mouse position seen by ProcessEvents
+
     bool mExit = false;  // set when the window closes; ProcessEvents reports it to Run
 };
 
@@ -130,6 +157,11 @@ void ECSEngine<Components...>::Run() {
         if (mScenes.empty()) break;
 
         mWindowManager.GetWindow()->clear(mClearColour);
+
+        // Mark everything below the top as covered, so a paused game stops acting on held keys. The
+        // top scene is the only one that is not covered.
+        for (size_t i = 0; i + 1 < mScenes.size(); ++i) mScenes[i]->SetCovered(true);
+        mScenes.back()->SetCovered(false);
 
         // Only the top scene runs. It comes off after the frame, whether it finished or a system
         // asked for it to be popped, and whatever is underneath resumes.
@@ -186,6 +218,8 @@ bool ECSEngine<Components...>::ProcessEvents() {
                     entities.template GetComponent<InputComponent>(e.GetID()).keydown.reset(scan);
             }
         } else if (const auto* mousePressed = event->getIf<sf::Event::MouseButtonPressed>()) {
+            mMousePosition = {static_cast<float>(mousePressed->position.x),
+                              static_cast<float>(mousePressed->position.y)};
             if (mousePressed->button == sf::Mouse::Button::Left) {
                 if (mScenes.empty()) continue;
                 auto& entities = mScenes.back()->GetEntityManager();
@@ -198,7 +232,12 @@ bool ECSEngine<Components...>::ProcessEvents() {
                     }
                 }
             }
+        } else if (const auto* mouseMoved = event->getIf<sf::Event::MouseMoved>()) {
+            mMousePosition = {static_cast<float>(mouseMoved->position.x),
+                              static_cast<float>(mouseMoved->position.y)};
         } else if (const auto* mouseReleased = event->getIf<sf::Event::MouseButtonReleased>()) {
+            mMousePosition = {static_cast<float>(mouseReleased->position.x),
+                              static_cast<float>(mouseReleased->position.y)};
             if (mouseReleased->button == sf::Mouse::Button::Left) {
                 if (mScenes.empty()) continue;
                 auto& entities = mScenes.back()->GetEntityManager();

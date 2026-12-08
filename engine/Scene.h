@@ -33,6 +33,18 @@ public:
     // Runs one frame of this scene's systems. Returns kSceneDone once a system asks to exit; the
     // engine then pops the scene.
     virtual tSceneReturn DoOneFrame(EngineView<Components...>* engine) = 0;
+
+    // What this scene draws beneath the top scene when it is not on top. A pause screen over the
+    // game sets true so the game shows through; anything else defaults to false and is skipped.
+    virtual bool WantsTransparentDraw() const = 0;
+
+    // True while this scene is not the top of the stack, i.e. something is running over it. The
+    // input system uses it to stop acting on keys held when the scene was covered.
+    virtual bool IsCovered() const = 0;
+    virtual void SetCovered(bool covered) = 0;
+
+    // Set by the engine each frame from WantsTransparentDraw(). Scenes do not call this directly.
+    virtual void SetTransparentDraw(bool transparent) = 0;
 };
 
 // The one concrete scene. It holds the managers the spec asks a scene to own, and it is created
@@ -51,6 +63,14 @@ public:
         return kSceneContinue;
     }
 
+    bool WantsTransparentDraw() const override { return mTransparentDraw; }
+    bool IsCovered() const override { return mCovered; }
+    void SetCovered(bool covered) override { mCovered = covered; }
+
+    // Set by the engine from a scene's WantsTransparentDraw(); only the engine writes the copy the
+    // stack consults, so a scene cannot flap it mid-frame.
+    void SetTransparentDraw(bool transparent) override { mTransparentDraw = transparent; }
+
 private:
     // Only the engine creates scenes, and it does it through MakeScene.
     template <typename... T>
@@ -62,6 +82,8 @@ private:
     EntityManager<Components...> mEntityManager;
     SystemManager<Components...> mSystemManager;
     WindowManager mWindowManager;
+    bool mTransparentDraw = false;  // draw this scene under the one above it?
+    bool mCovered = false;          // is another scene running on top of this one?
 };
 
 }  // namespace ECSEngine

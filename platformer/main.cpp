@@ -32,8 +32,11 @@
 #include "InputSystem.h"
 #include "LivesComponent.h"
 #include "LocationComponent.h"
+#include "MenuSceneSystem.h"
 #include "ParticleComponent.h"
 #include "ParticleSystem.h"
+#include "PauseSystem.h"
+#include "TextDraw.h"
 #include "MathUtil.h"
 #include "MovementSystem.h"
 #include "ScoreComponent.h"
@@ -297,6 +300,23 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
 
 }
 
+// Builds a fresh gameplay scene: maps, player, HUD, camera, systems. Called by the menu when the
+// player starts. Each call makes a new scene with its own entities, so replaying after a menu start
+// begins from a clean level.
+static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& engine,
+                                                                      const sf::Font& font,
+                                                                      const sf::Font& bigFont);
+
+// Builds the pause scene: one full-screen prompt system. Pushed by PauseTriggerSystem over the game.
+static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildPause(Engine& engine,
+                                                                   const sf::Font& font,
+                                                                   const sf::Font& bigFont);
+
+// Builds the menu scene: title, prompt, and a start that pushes a new gameplay scene.
+static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildMenu(Engine& engine,
+                                                                  const sf::Font& font,
+                                                                  const sf::Font& bigFont);
+
 int main(int argc, char* argv[]) {
     gResourcePath = ResolveResourcePath();
     if (argc >= 3 && argv[1] == std::string("-path")) {
@@ -308,7 +328,7 @@ int main(int argc, char* argv[]) {
     std::cout << "Using resource path: " << gResourcePath << "\n";
 
     // Engine test code
-    Engine engine(1024, 768, "Test Engine");
+    Engine engine(1024, 768, "Night of the Horde");
     engine.SetClearColour(kSkyColour);
 
     // Load sounds. From the editor's own sfx set: a jump for leaving the ground, a footstep for
@@ -330,8 +350,27 @@ int main(int argc, char* argv[]) {
     engine.GetShaderManager().RegisterShader(gResourcePath + "/vignette.frag", "vignette");
     assert(engine.GetShaderManager().GetShader("tint") != nullptr);
 
-    // Create the gameplay scene. Everything the game draws and updates lives in this scene's own
-    // entity manager; the engine only owns the window and the shared resources.
+    // Menu and pause text. DejaVu Sans is bundled with the game and freely redistributable, so the
+    // lab machines have it too. Loaded once here and handed to the scenes by reference; both fonts
+    // outlive every scene because they are stack locals of main and the engine runs inside main.
+    sf::Font uiFont;
+    sf::Font titleFont;
+    const bool fontOk = uiFont.openFromFile(gResourcePath + "/DejaVuSans-Bold.ttf");
+    titleFont.openFromFile(gResourcePath + "/DejaVuSans-Bold.ttf");
+    assert(fontOk && "could not load the UI font");
+
+    // Start at the menu. The menu's start pushes a fresh gameplay scene; the gameplay scene pushes
+    // the pause scene on Escape. Three scenes, each built on demand.
+    engine.AddScene(BuildMenu(engine, uiFont, titleFont));
+    engine.Run();
+    return 0;
+}
+
+static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& engine,
+                                                                      const sf::Font& font,
+                                                                      const sf::Font& bigFont) {
+    // Everything the game draws and updates lives in this scene's own entity manager; the engine
+    // only owns the window and the shared resources.
     std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> gameplay = engine.MakeScene();
     ECSEngine::EntityManager<COMPONENTS>& entityManager = gameplay->GetEntityManager();
     ECSEngine::SpriteManager& spriteManager = engine.GetSpriteManager();
@@ -518,8 +557,39 @@ int main(int argc, char* argv[]) {
     sm.AddSystem(std::make_unique<ECSEngine::SpriteSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::SpawnSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::EnemyMovementSystem<COMPONENTS>>());
+    // Watches Escape and pushes the pause scene over this one. Added last so the frame that paused
+    // still finished resolving the game before the pause screen goes up. The builder captures the
+    // fonts by reference; they outlive every scene.
+    sm.AddSystem(std::make_unique<ECSEngine::PauseTriggerSystem<COMPONENTS>>(
+        [&font, &bigFont](ECSEngine::EngineView<COMPONENTS>* view)
+            -> std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> {
+            return BuildPause(static_cast<Engine&>(*view), font, bigFont);
+        }));
 
-    engine.AddScene(gameplay);
-    engine.Run();
-    return 0;
+    return gameplay;
+}
+
+static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildPause(Engine& engine,
+                                                                   const sf::Font& font,
+                                                                   const sf::Font& bigFont) {
+    std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> pause = engine.MakeScene();
+    auto& pm = pause->GetSystemManager();
+    pm.AddSystem(std::make_unique<ECSEngine::PauseSceneSystem<COMPONENTS>>(font, bigFont));
+    return pause;
+}
+
+static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildMenu(Engine& engine,
+                                                                  const sf::Font& font,
+                                                                  const sf::Font& bigFont) {
+    std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> menu = engine.MakeScene();
+    auto& mm = menu->GetSystemManager();
+    // The menu builds a fresh gameplay scene on start. Capture the fonts by reference; they outlive
+    // every scene (they are locals of main), so the callbacks stay valid.
+    mm.AddSystem(std::make_unique<ECSEngine::MenuSceneSystem<COMPONENTS>>(
+        font, bigFont,
+        [&font, &bigFont](ECSEngine::EngineView<COMPONENTS>* view)
+            -> std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> {
+            return BuildGameplay(static_cast<Engine&>(*view), font, bigFont);
+        }));
+    return menu;
 }

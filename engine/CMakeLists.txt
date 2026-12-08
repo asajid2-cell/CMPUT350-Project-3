@@ -27,6 +27,7 @@ set(ECS_ENGINE_FILES
     MathUtil.h
     Keyboard.h
     CollisionUtil.h
+    TextDraw.h
 )
 
 set(ECS_COMPONENT_FILES
@@ -57,6 +58,8 @@ set(ECS_SYSTEM_FILES
     EnemyMovementSystem.h
     HitFlashSystem.h
     ParticleSystem.h
+    MenuSceneSystem.h
+    PauseSystem.h
 )
 
 set(ECS_MANAGER_FILES
