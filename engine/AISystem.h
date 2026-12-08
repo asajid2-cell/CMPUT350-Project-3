@@ -10,6 +10,12 @@
 #include "SFML/Window/Keyboard.hpp"
 #include "SystemManager.h"
 namespace ECSEngine {
+     constexpr auto LEFT_BIND = Key::A;
+     constexpr auto RIGHT_BIND = Key::D;
+     constexpr auto DOWN_BIND = Key::S;
+     constexpr auto UP_BIND = Key::W;
+     constexpr auto JUMP_BIND = Key::Space;
+     constexpr auto DASH_BIND = Key::LControl;
 template<typename... Components>
 class AISystem : public System<Components...> {
     std::unique_ptr<Matrix<bool>> collisionTiles;
