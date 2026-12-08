@@ -63,6 +63,8 @@ set(ECS_SYSTEM_FILES
     PauseSystem.h
     EndSceneSystem.h
     HudSystem.h
+    PathGrid.h
+    PathfindingSystem.h
 )
 
 set(ECS_MANAGER_FILES
@@ -88,6 +90,9 @@ source_group("Systems" FILES ${ECS_SYSTEM_FILES})
 source_group("Managers" FILES ${ECS_MANAGER_FILES})
 
 add_executable(ECSTest EngineTest.cpp)
+# The headless path test reads the same world.map the game does. main injects the asset directory at
+# build time, since the test runs from a build folder with no assets of its own.
+target_compile_definitions(ECSTest PRIVATE RESOURCE_DIR="${CMAKE_SOURCE_DIR}/assets")
 
 target_include_directories(ECS INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(ECS PRIVATE cxx_std_20)

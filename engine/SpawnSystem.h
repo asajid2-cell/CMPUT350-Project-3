@@ -12,6 +12,7 @@
 #include "EntityManager.h"
 #include "InputComponent.h"
 #include "LocationComponent.h"
+#include "PathfindingSystem.h"
 #include "MathUtil.h"
 #include "ScoreComponent.h"
 #include "EntitySpecs.h"
@@ -170,6 +171,11 @@ public:
             entities.template AddComponent<GravityComponent>(zombie, playerGravity);
             entities.template AddComponent<InputComponent>(zombie, zombieInput);
             entities.template AddComponent<TimedInputComponent>(zombie, timedInput);
+            // A brain: the PathfindingSystem reads this to path the zombie toward the player. An
+            // empty path is the "not yet planned" state, and the wander bits above drive it until
+            // the player is in sight.
+            PathFollowerComponent brain{};
+            entities.template AddComponent<PathFollowerComponent>(zombie, brain);
         }
 
         CullDistant(scene, entities);

@@ -1,5 +1,7 @@
+#include <array>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -34,6 +36,7 @@
 #include "ProgressComponent.h"
 #include "ParticleComponent.h"
 #include "ParticleSystem.h"
+#include "PathfindingSystem.h"
 #include "PauseSystem.h"
 #include "TextDraw.h"
 #include "MathUtil.h"
@@ -148,7 +151,7 @@ const sf::Color kSkyColour(180, 132, 0);
         ECSEngine::MovementAnimationComponent, ECSEngine::ClickComponent,                     \
         ECSEngine::TimedInputComponent, ECSEngine::HitFlashComponent,                           \
         ECSEngine::ParticleComponent, ECSEngine::ParticleStylesComponent,                       \
-        ECSEngine::ProgressComponent
+        ECSEngine::ProgressComponent, ECSEngine::PathFollowerComponent
 using Engine = ECSEngine::ECSEngine<COMPONENTS>;
 
 // Given an NxM map of tiles. A TileMatrix is an NxM matrix of bits. Where a given matrix entry is 1 if its corresponding tile has a collision component
@@ -400,6 +403,65 @@ void LoadMap(ECSEngine::SpriteManager& spriteManager, ECSEngine::EntityManager<C
 
 
 
+}
+
+// Builds the world.map into the walkable tile grid the zombie brains path over. Only the world map
+// has collisions, so only its blocking tiles become walls; flags, the exit and the spawner are left
+// open, the same way they are non-solid in the level. Handed to PathfindingSystem once per scene.
+static ECSEngine::PathGrid BuildWorldGrid(const std::string& path) {
+    ECSEngine::PathGrid grid;
+    std::fstream fs;
+    fs.open(std::filesystem::path{path} / std::filesystem::path{"world.map"}, std::fstream::in);
+    assert(!fs.fail());
+    std::string line;
+
+    // Version line, then a dictionary of "symbol file x y w h offsetX offsetY boxW boxH" rows up to
+    // the "map ..." line. A symbol is solid unless it is a flag, the exit or the spawner.
+    std::getline(fs, line);
+    std::unordered_map<char, bool> solidSymbol;
+    std::getline(fs, line);
+    while (line.substr(0, 3) != "map") {
+        std::stringstream row{line};
+        std::string sym;
+        std::getline(row, sym, ' ');
+        if (!sym.empty()) {
+            const char s = sym[0];
+            solidSymbol[s] = (s != 'F' && s != 'E' && s != 'S');
+        }
+        std::getline(fs, line);
+    }
+
+    // "map origin ox oy tile size ... size cols rows": collect the six numbers in order.
+    std::array<float, 6> pts = {};
+    std::stringstream header{line};
+    std::string word;
+    size_t i = 0;
+    while (header >> word) {
+        try {
+            pts[i++] = std::stof(word);
+        } catch (...) {
+        }
+    }
+    const ECSEngine::Point2D origin{pts[0], pts[1]};
+    const float tile = pts[2];
+    const int cols = static_cast<int>(pts[4]);
+    const int rows = static_cast<int>(pts[5]);
+
+    std::vector<uint8_t> solid(static_cast<size_t>(cols) * static_cast<size_t>(rows), 0);
+    for (int r = 0; r < rows; ++r) {
+        std::getline(fs, line);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        for (int c = 0; c < cols && c < static_cast<int>(line.size()); ++c) {
+            const char sym = line[static_cast<size_t>(c)];
+            const auto found = solidSymbol.find(sym);
+            // '.' and unknown symbols are empty; a known solid symbol marks the cell.
+            if (found != solidSymbol.end() && found->second)
+                solid[static_cast<size_t>(r) * static_cast<size_t>(cols) + static_cast<size_t>(c)] = 1;
+        }
+    }
+
+    grid.Build(cols, rows, tile, origin, solid);
+    return grid;
 }
 
 // Builds a fresh gameplay scene: maps, player, HUD, camera, systems. Called by the menu when the
@@ -685,6 +747,11 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
     auto& sm = gameplay->GetSystemManager();
     sm.AddSystem(std::make_unique<ECSEngine::CollisionLateSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::InputSystem<COMPONENTS>>());
+    // A* zombie brains. Runs before gravity and movement because it only writes velocity; the
+    // movement systems turn that into position this same frame. It is given the level's tile grid.
+    auto pathSystem = std::make_unique<ECSEngine::PathfindingSystem<COMPONENTS>>();
+    pathSystem->SetGrid(BuildWorldGrid(gResourcePath));
+    sm.AddSystem(std::move(pathSystem));
     sm.AddSystem(std::make_unique<ECSEngine::GravitySystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::MovementSystem<COMPONENTS>>());
     sm.AddSystem(std::make_unique<ECSEngine::MovementAnimationSystem<COMPONENTS>>());
