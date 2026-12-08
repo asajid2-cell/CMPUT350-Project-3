@@ -185,7 +185,7 @@ using Engine = ECSEngine::ECSEngine<COMPONENTS>;
     auto tileCountX = static_cast<int>(pts[4]);
     auto tileCountY = static_cast<int>(pts[5]);
 
-    std::unique_ptr<Matrix<bool>> Tiles(std::make_unique<Matrix<bool>>(tileCountY, tileCountX, tileSizeX, tileSizeY, false));
+    auto Tiles(std::make_unique<Matrix<bool>>(tileCountY, tileCountX, tileSizeX, tileSizeY, false));
 
      auto NoCollision = [](const char& symbol) -> bool {
          return symbol == '.' || symbol == 'S'; // Spawners have no collision.
