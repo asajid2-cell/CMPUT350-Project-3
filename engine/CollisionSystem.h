@@ -246,6 +246,11 @@ private:
                     break;
                 case CollisionComponent::CollisionTag::UNSPECIFIED:
                 case CollisionComponent::CollisionTag::CHECKPOINT:
+                // FLAG and EXIT have no static resolution of their own: a flag is collected and an
+                // exit is read by the rules, both in later passes, so a mover that is one of them
+                // simply has nothing to do here.
+                case CollisionComponent::CollisionTag::FLAG:
+                case CollisionComponent::CollisionTag::EXIT:
                     break;
             }
 
@@ -464,8 +469,10 @@ private:
             if (entities.template HasComponent<LivesComponent>(id)) livesID = id;
         }
 
-        entities.template GetComponent<DialogueComponent>(playerID).DeathLine(engine->GetSoundManager());
         if (playerID == kNone || livesID == kNone) return;
+        // The voice line plays only once we know there is a player to own it: GetComponent indexes
+        // the sparse array with the id, and kNone (the max size_t) would read out of bounds.
+        entities.template GetComponent<DialogueComponent>(playerID).DeathLine(engine->GetSoundManager());
 
         auto& lives = entities.template GetComponent<LivesComponent>(livesID);
         if (lives.gameOver) return;
@@ -556,6 +563,11 @@ private:
         if (playerID == kNone || livesID == kNone) return;
         if (entities.template GetComponent<LivesComponent>(livesID).gameOver) return;
         if (!entities.template HasComponent<LocationComponent>(playerID)) return;
+        // Still in the post-respawn grace window: a hostile shot sitting at the spawn point must not
+        // cost a life either. The hazard and zombie passes already honour this; shots have to match.
+        if (entities.template HasComponent<RespawnComponent>(playerID) &&
+            entities.template GetComponent<RespawnComponent>(playerID).invulnFrames > 0)
+            return;
 
         const Rect playerBox = CollisionUtil::WorldBox(
             entities.template GetComponent<CollisionComponent>(playerID),
@@ -767,7 +779,11 @@ private:
                     if (!entities.template GetComponent<CollisionComponent>(shotID).hostile &&
                         entities.template HasComponent<NemesisComponent>(bossID)) {
                         auto& nem = entities.template GetComponent<NemesisComponent>(bossID);
-                        nem.health = std::max(0, nem.health - 4);
+                        // The round carries the damage of the gun that fired it, so the better gun the
+                        // player earned during the level hits harder here. Fall back to a minimum of 1
+                        // so a shot with no stamp still does something rather than nothing.
+                        const int hit = std::max(1, entities.template GetComponent<CollisionComponent>(shotID).damage);
+                        nem.health = std::max(0, nem.health - hit);
                     }
                     Emit(effects, Effect::Blood, CentreOf(entities, bossID));
                     RemoveQueue.push_back(shotID);

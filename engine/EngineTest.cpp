@@ -301,23 +301,23 @@ void TestWeaponLadder() {
     // The gun is whatever the kill count has paid for, and the thresholds are the levels the exit
     // gate forces you to reach. Below the first threshold you hold the starting pellet gun.
     Check(std::string(ECSEngine::WeaponForKills(0).name) == "Pellet gun", "no kills holds the pellet gun");
-    Check(ECSEngine::WeaponForKills(14).bullets == 1, "14 kills still fires one round");
-    Check(std::string(ECSEngine::WeaponForKills(14).name) == "Pellet gun", "14 kills is still the pellet gun");
+    Check(ECSEngine::WeaponForKills(19).bullets == 1, "19 kills still fires one round");
+    Check(std::string(ECSEngine::WeaponForKills(19).name) == "Pellet gun", "19 kills is still the pellet gun");
 
-    // 15 buys the repeater: a two-round burst out of the same click.
-    Check(std::string(ECSEngine::WeaponForKills(15).name) == "Repeater", "15 kills buys the repeater");
-    Check(ECSEngine::WeaponForKills(15).bullets == 2, "the repeater fires a two-round burst");
-    Check(std::string(ECSEngine::WeaponForKills(29).name) == "Repeater", "29 kills still holds the repeater");
+    // 20 buys the repeater: a two-round burst out of the same click.
+    Check(std::string(ECSEngine::WeaponForKills(20).name) == "Repeater", "20 kills buys the repeater");
+    Check(ECSEngine::WeaponForKills(20).bullets == 2, "the repeater fires a two-round burst");
+    Check(std::string(ECSEngine::WeaponForKills(39).name) == "Repeater", "39 kills still holds the repeater");
 
-    // 30 buys the machine pistol: one more round, spread wider, smaller than the repeater's.
-    Check(std::string(ECSEngine::WeaponForKills(30).name) == "Machine pistol", "30 kills buys the machine pistol");
-    Check(ECSEngine::WeaponForKills(30).bullets == 3, "the machine pistol sprays three rounds");
-    Check(ECSEngine::WeaponForKills(30).spread > ECSEngine::WeaponForKills(15).spread,
+    // 40 buys the machine pistol: one more round, spread wider, smaller than the repeater's.
+    Check(std::string(ECSEngine::WeaponForKills(40).name) == "Machine pistol", "40 kills buys the machine pistol");
+    Check(ECSEngine::WeaponForKills(40).bullets == 3, "the machine pistol sprays three rounds");
+    Check(ECSEngine::WeaponForKills(40).spread > ECSEngine::WeaponForKills(20).spread,
           "the machine pistol fans wider than the repeater");
 
-    // 45 is the exit gate, so the assault rifle lands exactly as the boss fight can begin.
-    Check(std::string(ECSEngine::WeaponForKills(45).name) == "Assault rifle", "45 kills buys the assault rifle");
-    Check(ECSEngine::WeaponForKills(45).speed > ECSEngine::WeaponForKills(0).speed,
+    // 60 earns the assault rifle - past the 45 exit gate, so it is a reward for killing on past it.
+    Check(std::string(ECSEngine::WeaponForKills(60).name) == "Assault rifle", "60 kills buys the assault rifle");
+    Check(ECSEngine::WeaponForKills(60).speed > ECSEngine::WeaponForKills(0).speed,
           "the assault rifle fires faster than the pellet gun");
     Check(std::string(ECSEngine::WeaponForKills(999).name) == "Assault rifle", "the ladder caps at the top gun");
 
