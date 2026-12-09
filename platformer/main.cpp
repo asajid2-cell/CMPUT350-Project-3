@@ -9,12 +9,12 @@
 #include <regex>
 #include <sstream>
 #include <string>
-#include <regex>
 #include <system_error>
 #include <unordered_map>
 #include <vector>
-#include "AnimationComponent.h"
+#include "DialogueComponent.h"
 #include "AISystem.h"
+#include "AnimationComponent.h"
 #include "AutoplaySystem.h"
 #include "CameraSystem.h"
 #include "CollisionComponent.h"
@@ -35,8 +35,6 @@
 #include "HudSystem.h"
 #include "MenuSceneSystem.h"
 #include "ProgressComponent.h"
-#include "ParticleComponent.h"
-#include "ParticleSystem.h"
 #include "PathfindingSystem.h"
 #include "PauseSystem.h"
 #include "NemesisComponent.h"
@@ -50,17 +48,18 @@
 #include "Matrix.h"
 #include "MovementAnimationSystem.h"
 #include "MovementSystem.h"
+#include "ParticleComponent.h"
+#include "ParticleSystem.h"
 #include "ScoreComponent.h"
 #include "ScoreSystem.h"
 #include "SoundNames.h"
+#include "SoundSystem.h"
 #include "SpawnComponent.h"
 #include "SpawnIndicatorSystem.h"
 #include "SpawnSystem.h"
 #include "SpriteComponent.h"
 #include "SpriteManager.h"
 #include "SpriteSystem.h"
-#include <memory>
-#include "MovementAnimationSystem.h"
 #include <SFML/Graphics/Color.hpp>
 #include <SFML/Graphics/Texture.hpp>
 
@@ -160,7 +159,7 @@ const sf::Color kSkyColour(96, 150, 205);
         ECSEngine::LivesComponent,                                                              \
         ECSEngine::MovementAnimationComponent, ECSEngine::ClickComponent,                     \
         ECSEngine::TimedInputComponent, ECSEngine::HitFlashComponent,                           \
-        ECSEngine::ParticleComponent, ECSEngine::ParticleStylesComponent,                       \
+        ECSEngine::ParticleComponent, ECSEngine::ParticleStylesComponent, ECSEngine::DialogueComponent, \
         ECSEngine::ProgressComponent, ECSEngine::PathFollowerComponent,                        \
         ECSEngine::NemesisComponent
 using Engine = ECSEngine::ECSEngine<COMPONENTS>;
@@ -568,6 +567,29 @@ static ECSEngine::PathGrid BuildArena(ECSEngine::SpriteManager& sm,
     return grid;
 }
 
+// Registers three voice-line files from one folder and returns their paths, which the player's
+// DialogueComponent picks from. RegisterSound is idempotent, so building a second gameplay scene does
+// not reload them. The filenames are the ones the royalty-free pack shipped with, not "1/2/3", so the
+// caller passes them explicitly.
+static std::array<std::string, 3> LoadVoiceLines(const std::string& folder,
+                                                const std::array<std::string, 3>& names,
+                                                ECSEngine::SoundManager& sounds) {
+    std::array<std::string, 3> lines;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        lines[i] = folder + "/" + names[i];
+        sounds.RegisterSound(lines[i], lines[i]);
+    }
+    return lines;
+}
+
+// The three kill voice lines, the three death lines and the three spawn lines, by their real filenames.
+static const std::array<std::string, 3> kKillLineFiles{"1.mp3", "2.mp3", "3.mp3"};
+static const std::array<std::string, 3> kDeathLineFiles{
+    "Damn__that_was_annoying.mp3", "This_really_pisses_me_off(1).mp3", "yeah-this-sucks.mp3"};
+static const std::array<std::string, 3> kSpawnLineFiles{
+    "good-back-to-work-you-slacker.mp3", "i-m-going-in.mp3",
+    "looks-like-it-s-time-for-me-to-go-postal.mp3"};
+
 // Builds a fresh gameplay scene: maps, player, HUD, camera, systems. Called by the menu when the
 // player starts. Each call makes a new scene with its own entities, so replaying after a menu start
 // begins from a clean level.
@@ -621,6 +643,10 @@ int main(int argc, char* argv[]) {
         sounds.RegisterSound(gResourcePath + "/sfx_gem.ogg", ECSEngine::SoundName::kStar);
         sounds.RegisterSound(gResourcePath + "/error_008.ogg", ECSEngine::SoundName::kWallSlide);
         sounds.RegisterSound(gResourcePath + "/sfx_jump-high.ogg", ECSEngine::SoundName::kDash);
+        sounds.RegisterSound(gResourcePath + "/playerSounds/gun.mp3", ECSEngine::SoundName::kGunShot);
+        sounds.RegisterSound(gResourcePath + "/playerSounds/bullet_impact.mp3", ECSEngine::SoundName::kImpact);
+        sounds.RegisterSound(gResourcePath + "/bullet_hit_body.mp3", ECSEngine::SoundName::kBodyHit);
+
     }
 
     // Shaders. tint.frag is the manager's smoke test (a plain multiply) and is not applied to
@@ -734,6 +760,15 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
         playerClick.wasClicked = false;
         playerClick.bulletID = engine.GetSpriteManager().RegisterTexture(gResourcePath + "/bullet.png", {{0.0f,0.0f}, 5.0f,5.0f});
 
+        const std::string playerSoundsPath = gResourcePath + "/playerSounds";
+        const auto killLines =
+            LoadVoiceLines(playerSoundsPath + "/Kill", kKillLineFiles, engine.GetSoundManager());
+        const auto deathLines =
+            LoadVoiceLines(playerSoundsPath + "/Killed", kDeathLineFiles, engine.GetSoundManager());
+        const auto spawnLines =
+            LoadVoiceLines(playerSoundsPath + "/Spawned In", kSpawnLineFiles, engine.GetSoundManager());
+        ECSEngine::DialogueComponent playerDialogue(deathLines, spawnLines, killLines);
+
         entityManager.AddComponent<ECSEngine::MovementAnimationComponent>(player, playerAnimations);
         entityManager.AddComponent<ECSEngine::LocationComponent>(player, playerLoc);
         entityManager.AddComponent<ECSEngine::MovementComponent>(player, playerMove);
@@ -744,6 +779,7 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
         entityManager.AddComponent<ECSEngine::CameraShake>(player, playerShake);
         entityManager.AddComponent<ECSEngine::RespawnComponent>(player, playerSpawn);
         entityManager.AddComponent<ECSEngine::ClickComponent>(player, playerClick);
+        entityManager.AddComponent<ECSEngine::DialogueComponent>(player, playerDialogue);
 
         // Off by default; the collision system starts it when a hit takes a life.
         ECSEngine::HitFlashComponent playerFlash{};
@@ -950,6 +986,8 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
             -> std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> {
             return BuildPause(static_cast<Engine&>(*view), font, bigFont);
         }));
+    // Ali's sound system: plays the queued one-shot sound effects for this frame.
+    sm.AddSystem(std::make_unique<ECSEngine::SoundSystem<COMPONENTS>>());
 
     return gameplay;
 }
@@ -1044,6 +1082,13 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildBossArena(
         ECSEngine::HitFlashComponent flash{};
         // A death in the arena puts the player back here, like it does in the level.
         ECSEngine::RespawnComponent spawnPoint{spawn};
+        // The collision system plays a voice line on death and on a flag grab; give the arena player
+        // the same dialogue component the level player has so those calls are valid here too.
+        const std::string playerSoundsPath = gResourcePath + "/playerSounds";
+        ECSEngine::DialogueComponent dialogue(
+            LoadVoiceLines(playerSoundsPath + "/Killed", kDeathLineFiles, engine.GetSoundManager()),
+            LoadVoiceLines(playerSoundsPath + "/Spawned In", kSpawnLineFiles, engine.GetSoundManager()),
+            LoadVoiceLines(playerSoundsPath + "/Kill", kKillLineFiles, engine.GetSoundManager()));
         em.AddComponent<ECSEngine::MovementAnimationComponent>(id, anim);
         em.AddComponent<ECSEngine::LocationComponent>(id, loc);
         em.AddComponent<ECSEngine::MovementComponent>(id, move);
@@ -1055,6 +1100,7 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildBossArena(
         em.AddComponent<ECSEngine::ClickComponent>(id, click);
         em.AddComponent<ECSEngine::HitFlashComponent>(id, flash);
         em.AddComponent<ECSEngine::RespawnComponent>(id, spawnPoint);
+        em.AddComponent<ECSEngine::DialogueComponent>(id, dialogue);
     }
 
     // --- boss, on the right, with the profile the run produced folded into it ---

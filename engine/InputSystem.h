@@ -258,7 +258,7 @@ private:
         return s;
     }
 
-    void HandleClick(const EntityID& ID, EngineView<Components...>* /*engine*/,
+    void HandleClick(const EntityID& ID, EngineView<Components...>* engine,
                      SceneView<Components...>* scene) {
         // Entities are the scene's, and so is the camera: the scene owns the view centre and scale
         // that the gameplay camera system drives. Converting the click through the ENGINE's manager
@@ -291,6 +291,8 @@ private:
             const float aimY = target.y - origin.loc.y;
             const float aimAngle = std::atan2(aimY, aimX);
             const float halfSpread = gun.spread * 3.14159265f / 180.0f * 0.5f;
+
+            engine->GetSoundManager().Play(SoundName::kGunShot);
 
             for (int round = 0; round < gun.bullets; ++round) {
                 float offset = 0.0f;
