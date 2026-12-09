@@ -236,6 +236,19 @@ Ahmed Sajid
   - The atlas sprite manager, the ShaderManager, and the vertex-array sprite system with layers,
     parallax and per-sprite shaders.
 
+Ali Kumail Qazilbash
+   - Core gameplay features: including shooting, enemy AI, and check points to save ones progress if they die
+   - Visual aspects for the core game: including sprites for the player, guns, and bullets. Alongside animations for zombies and the player.
+   - Royalty free voice lines for the character. Where the character spews various dialog depending on if they died, killed a zombie,
+   or collected a checkpoint.
+
+Note: the following websites were involved in accumulating fair-use assets for the game including sprites and dialogue:
+- https://elevenlabs.io/
+- https://uppbeat.io/sfx
+- https://pixabay.com/sound-effects/search/shot%20sound%20effect/
+- https://www.101soundboards.com/boards/10047-duke-nukem-3d-sounds
+- https://soundboard.com/sb/solrosin?page=1
+
 Use of AI
 ---------
 - DeepSeek 4.1 Flash was used as an automated review runner, run locally for static analysis over
