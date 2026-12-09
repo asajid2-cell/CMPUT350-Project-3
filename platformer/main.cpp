@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -179,6 +180,8 @@ using Engine = ECSEngine::ECSEngine<COMPONENTS>;
     if (!line.empty() && line.back() == '\r') line.pop_back();
     const bool hasBounds = line.back() == '2';
     assert(hasBounds);
+    // The assert is the only reader; mark it used so a Release build does not warn about it.
+    (void)hasBounds;
 
 
     std::getline(fs, line);
@@ -616,7 +619,7 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildEnd(
 // Builds the nemesis arena scene: the boss fight reached after the level, fed the profile recorded
 // during it. Its end card reuses BuildEnd, so it is mutually recursive with BuildGameplay too.
 static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildBossArena(
-    Engine& engine, const ECSEngine::PlayerProfile& profile, const sf::Font& font,
+    Engine& engine, const ECSEngine::PlayerProfile& profile, int kills, const sf::Font& font,
     const sf::Font& bigFont);
 
 int main(int argc, char* argv[]) {
@@ -665,6 +668,9 @@ int main(int argc, char* argv[]) {
     const bool titleFontOk = titleFont.openFromFile(gResourcePath + "/DejaVuSans-Bold.ttf");
     assert(fontOk && "could not load the UI font");
     assert(titleFontOk && "could not load the title font");
+    // Both asserts compile out in a Release build; mark the flags used so it does not warn.
+    (void)fontOk;
+    (void)titleFontOk;
 
     // The engine reopens both fonts if the window is recreated (F11), because a font's glyph pages
     // are textures in the OpenGL context that a new window replaces.
@@ -952,15 +958,8 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
     sm.AddSystem(std::make_unique<ECSEngine::GameRulesSystem<COMPONENTS>>(
         [&font, &bigFont, profile](ECSEngine::EngineView<COMPONENTS>* view,
                                    const ECSEngine::ProgressComponent& progress) {
-            // A win does not end the game: it opens the nemesis arena, fed the profile of this run.
-            // A loss shows the normal card. This is the hook the bonus hangs on - reach the exit and
-            // the boss you have been building a fight against is waiting.
-            if (progress.won) {
-                view->AddScene(
-                    BuildBossArena(*static_cast<Engine*>(view), *profile, font, bigFont));
-                view->PopScene();
-                return;
-            }
+            // The run's kill count, read once. It picks the gun the arena carries in, and it is also
+            // what a loss card shows, so both branches below want it.
             const int kills = [&] {
                 auto& em = view->GetScene()->GetEntityManager();
                 for (const auto& e : em)
@@ -968,6 +967,16 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildGameplay(Engine& e
                         return em.template GetComponent<ECSEngine::ScoreComponent>(e.GetID()).score;
                 return 0;
             }();
+            // A win does not end the game: it opens the nemesis arena, fed the profile of this run
+            // and its kills so the earned gun comes along. A loss shows the normal card. This is the
+            // hook the bonus hangs on - reach the exit and the boss you have been building a fight
+            // against is waiting.
+            if (progress.won) {
+                view->AddScene(
+                    BuildBossArena(*static_cast<Engine*>(view), *profile, kills, font, bigFont));
+                view->PopScene();
+                return;
+            }
             ECSEngine::EndSceneSystem<COMPONENTS>::Result result;
             result.won = false;
             result.kills = kills;
@@ -1038,7 +1047,7 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildEnd(
 // fight needs is here, using the systems the level already proved: movement, collision, particles,
 // the sprite batcher. The boss's brain and the fight HUD are the only new systems.
 static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildBossArena(
-    Engine& engine, const ECSEngine::PlayerProfile& profile, const sf::Font& font,
+    Engine& engine, const ECSEngine::PlayerProfile& profile, int kills, const sf::Font& font,
     const sf::Font& bigFont) {
     std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> arena = engine.MakeScene();
     ECSEngine::EntityManager<COMPONENTS>& em = arena->GetEntityManager();
@@ -1051,10 +1060,8 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildBossArena(
     arena->GetWindowManager().SetWorldCenter({512.0f, 384.0f});
 
     // --- player, placed on the left of the floor ---
-    ECSEngine::EntityID player = 0;
     {
         const ECSEngine::EntityID id = em.CreateEntity("arena-player");
-        player = id;
         ECSEngine::MovementAnimationComponent anim =
             SpriteUtilities::GetPlayerMovementAnimation(gResourcePath + SpriteUtilities::playerPath,
                                                         sm);
@@ -1096,6 +1103,12 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildBossArena(
         em.AddComponent<ECSEngine::CollisionComponent>(id, col);
         em.AddComponent<ECSEngine::GravityComponent>(id, gravity);
         em.AddComponent<ECSEngine::InputComponent>(id, input);
+        // Carry the run's kill count into the arena. InputSystem::HandleClick reads the first
+        // ScoreComponent it finds to pick the gun, so stamping the count here means the fight is
+        // fought with the weapon the player actually earned on the way to the exit.
+        ECSEngine::ScoreComponent scoreComponent{};
+        scoreComponent.score = kills;
+        em.AddComponent<ECSEngine::ScoreComponent>(id, scoreComponent);
         em.AddComponent<ECSEngine::CameraShake>(id, shake);
         em.AddComponent<ECSEngine::ClickComponent>(id, click);
         em.AddComponent<ECSEngine::HitFlashComponent>(id, flash);
@@ -1114,7 +1127,6 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildBossArena(
         col.collisionBox = {{20.0f, 30.0f}, kBossSize - 40.0f, kBossSize - 30.0f};
         ECSEngine::NemesisComponent nem;
         nem.tendencies = profile.Read();
-        nem.health = nem.maxHealth = 100;
         // A hot red orb for its shots, generated into the atlas so no extra art file is needed.
         nem.shotSprite = sm.RegisterBlock(10, 10, sf::Color(255, 110, 60));
         // Hovering on the right of the room, a little above the floor.
@@ -1156,6 +1168,9 @@ static std::shared_ptr<ECSEngine::SceneView<COMPONENTS>> BuildBossArena(
 
     auto& sys = arena->GetSystemManager();
     sys.AddSystem(std::make_unique<ECSEngine::CollisionLateSystem<COMPONENTS>>());
+    // Inert unless AUTOPLAY is set; when it is, the pilot fights the boss like a human would. It
+    // writes the player's key bits and click, so it must run before InputSystem reads them.
+    sys.AddSystem(std::make_unique<ECSEngine::AutoplaySystem<COMPONENTS>>());
     sys.AddSystem(std::make_unique<ECSEngine::InputSystem<COMPONENTS>>());
     sys.AddSystem(std::make_unique<ECSEngine::NemesisSystem<COMPONENTS>>());
     sys.AddSystem(std::make_unique<ECSEngine::GravitySystem<COMPONENTS>>());

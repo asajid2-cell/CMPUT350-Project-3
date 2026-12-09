@@ -311,6 +311,7 @@ private:
                 bulletCollision.onCeiling = bulletCollision.onLeftWall = bulletCollision.onGround =
                     bulletCollision.onRightWall = false;
                 bulletCollision.collisionBox = {{0.0f, 0.0f}, gun.bulletSize, gun.bulletSize};
+                bulletCollision.damage = gun.damage;  // this tier's round, for the boss fight
 
                 MovementComponent bulletMovement{Vector2D{std::cos(angle), std::sin(angle)} * gun.speed};
                 SpriteComponent bulletSprite{clickComponent.bulletID,

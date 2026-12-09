@@ -64,14 +64,19 @@ public:
                                   ? entities.template GetComponent<CollisionComponent>(player).onGround
                                   : false;
 
-        // A zombie is anything carrying the pathfollower brain.
+        // A target is a zombie (pathfollower brain) or the boss. In the arena there are no zombies,
+        // so without the second case the pilot would stand still and never fire a shot.
         EntityID nearestZombie = std::numeric_limits<EntityID>::max();
         Point2D nearestLoc{0.0f, 0.0f};
         float nearestDist = 1.0e18f;
         for (const Entity& e : entities) {
             const EntityID id = e.GetID();
             if (!entities.IsValid(id)) continue;
-            if (!entities.template HasComponent<PathFollowerComponent>(id)) continue;
+            const bool isZombie = entities.template HasComponent<PathFollowerComponent>(id);
+            const bool isBoss = entities.template HasComponent<CollisionComponent>(id) &&
+                                entities.template GetComponent<CollisionComponent>(id).mTag ==
+                                    CollisionComponent::CollisionTag::BOSS;
+            if (!isZombie && !isBoss) continue;
             if (!entities.template HasComponent<LocationComponent>(id)) continue;
             const Point2D zl = entities.template GetComponent<LocationComponent>(id).loc;
             const float d = static_cast<float>(playerLoc.Distance(zl));
@@ -87,7 +92,7 @@ public:
         input.keydown.reset(static_cast<size_t>(sf::Keyboard::Scancode::D));
         input.keydown.reset(static_cast<size_t>(sf::Keyboard::Scancode::Space));
 
-        const bool threat = nearestZombie != std::numeric_limits<EntityID>::max() && nearestDist < 520.0f;
+        const bool threat = nearestZombie != std::numeric_limits<EntityID>::max() && nearestDist < 700.0f;
         const bool tooClose = threat && nearestDist < 250.0f;
 
         int wantDir = 1;  // default: advance to the right

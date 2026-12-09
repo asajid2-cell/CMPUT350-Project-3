@@ -22,6 +22,7 @@ namespace ECSEngine {
 struct ProgressComponent {
     // Kills needed before the exit opens. The level can field up to 90 zombies (15 spawners x 6) and
     // a straight run meets ~60, so 45 forces you to engage most of the horde rather than stroll past.
+    // It sits below the top gun's rung (60): forty-five gets you to the boss, sixty earns the rifle.
     int killQuota = 45;      // kills needed before the exit opens
     float exitX = 0.0f;      // world x of the exit marker; reaching it with the quota full wins
     float secondsTotal = 300.0f;       // the whole run, a five-minute clock

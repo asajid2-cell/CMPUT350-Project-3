@@ -30,6 +30,7 @@ struct CollisionComponent {
     uint8_t onRightWall : 1 = 0;   // touched a wall on the right last frame
     Rect collisionBox;         // local box, relative to the entity location
     Rect previousCollisionBox; // world box recorded at the start of the frame
+    int damage = 0;            // for a BULLET: health it takes off the boss, set from the gun's tier
 
     enum CollisionTag { // including a collisionTag because we have different rules of collision resolution between these tags
         PLAYER,

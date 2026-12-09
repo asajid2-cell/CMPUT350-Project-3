@@ -33,8 +33,12 @@ struct NemesisComponent {
 
     // The boss's own health and how many times it has landed a hit on the player. Each landed hit
     // makes it bolder (enrage), which is the in-fight escalation: it beats you, it gets stronger.
-    int health = 100;
-    int maxHealth = 100;
+    // Sized for the gun ladder: the pellet gun (4 a round) takes a long, tense fight, while the
+    // assault rifle (12 a round, fired twice per click) cuts it down fast - an earned shortcut, not
+    // a one-shot. At a hundred the rifle killed in under a second, which is why this is eight times
+    // bigger.
+    int health = 800;
+    int maxHealth = 800;
     int hitsLanded = 0;
     bool enraged = false;
 
