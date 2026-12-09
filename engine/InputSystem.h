@@ -38,6 +38,12 @@ const float kDashVelocity = 50;
 // straight up - a controlled boost, a touch under a full jump's 2.08 tiles, rather than the huge
 // launch a raw speed produced. The horizontal part is unchanged.
 const float kDashVelocityY = 16;
+
+// A straight-up dash uses this instead, so it reaches roughly half a tile higher (about 2.25 tiles)
+// and clears the few tight ledges that were just out of reach. Only the pure vertical dash uses it;
+// a diagonal keeps kDashVelocityY, so its normalised direction and height are unchanged, and the
+// horizontal dash is untouched.
+const float kDashVelocityYStraight = 20;
 const float kJumpVelocity = 15;
 const float kGroundRunAcceleration = 5;
 const float kAirRunAcceleration = 4;
@@ -123,7 +129,10 @@ public:
                 // straight lunge rather than an arc.
                 --input.dashTimer;
                 movement.velocity.x = input.dashDir * kDashVelocity;
-                movement.velocity.y = input.dashDirY * kDashVelocityY;
+                // A pure vertical dash (no horizontal component) gets the taller burst; a diagonal
+                // keeps the normal vertical speed, so only straight up/down changed.
+                const float dashY = (input.dashDir == 0.0f) ? kDashVelocityYStraight : kDashVelocityY;
+                movement.velocity.y = input.dashDirY * dashY;
                 if (input.dashTimer == 0) {
                     // Burst over: bleed most of the burst speed and kill the vertical part outright.
                     // Otherwise a left-over upward velocity keeps climbing under the weak rising
