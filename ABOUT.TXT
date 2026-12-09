@@ -29,8 +29,9 @@ Where the five required behaviours live, if you are checking them off:
 
     three scenes      MenuScene, Gameplay and PauseScene (plus BossArena and EndScene)
     two shaders       hit_flash (per-sprite, on the player and boss) and vignette (the sky bands)
-    three parallax    four bands actually - sky near/mid/far scroll at 0.65/0.35/0.15 and the play
-                      plane at 1.0, all moving at different speeds as the player travels
+    three parallax    four bands actually - an opaque backdrop that never moves, then the far/mid/near
+                      sky bands at 0.2/0.5/0.85, and the play plane at 1.0, so every band drifts at
+                      its own speed as the player travels
     animated sprites  the player's and the zombies' walk cycles, swapped by MovementAnimationSystem
     five minutes      the run is a five-minute clock that ends in a win or a loss
 
@@ -127,7 +128,9 @@ Components (22)
 LocationComponent          the entity's top-left in world space; every other stored offset is relative to it
 MovementComponent          velocity, integrated by MovementSystem
 GravityComponent           acceleration plus the frame timers (gravity off during a dash, wall-slide sound cooldown)
-CollisionComponent         the local collision box, last frame's box, the four side flags, the static/dynamic bit and a tag (player, zombie, flag, exit, spike)
+CollisionComponent         the local collision box, last frame's box, the four side flags, the
+                           static/dynamic bit, a hazard bit (spikes), a leftover damage value and a
+                           tag (player, zombie, bullet, flag, exit, checkpoint, boss)
 SpriteComponent            sprite id, the draw rect relative to the location, world/screen space, the
                            draw layer, the parallax factors (x and y) and an optional shader name
 SpawnComponent             the owner, what to spawn, the spawn counters, and the telegraph state (active, glowFrames)
@@ -290,7 +293,8 @@ The constants are at the top of InputSystem.h and GravitySystem.h.
     full jump. Gravity is 0.8x while rising, 1.9x while falling, and 2.5x with down held.
   - Dash: 8 frames at 50 units/frame along the direction held (any of eight), then a 30-frame (one
     second) cooldown. The burst's leftover rise is zeroed at the end so the dash covers exactly its
-    burst. It is the only way across the wide spike corridor.
+    burst. A straight-up dash uses a taller vertical speed so it clears about half a tile more than a
+    diagonal; the horizontal part is unchanged. It is the only way across the wide spike corridor.
   - Wall jump: pushes off the touched wall and up; it must use a different wall than the last one, or
     follow a landing, which stops a single wall being climbed by mashing.
   - Wall slide: pushing into a wall while falling uses a 1.0 pull and plays the slide sound with a
