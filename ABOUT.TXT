@@ -25,6 +25,15 @@ The entry point is platformer/main.cpp. It builds the engine, hands it the menu 
 how to build the gameplay scene, which knows how to build the boss arena, and so on - each scene's
 build function is the one that stacks the next), and calls engine.Run().
 
+Where the five required behaviours live, if you are checking them off:
+
+    three scenes      MenuScene, Gameplay and PauseScene (plus BossArena and EndScene)
+    two shaders       hit_flash (per-sprite, on the player and boss) and vignette (the sky bands)
+    three parallax    four bands actually - sky near/mid/far scroll at 0.65/0.35/0.15 and the play
+                      plane at 1.0, all moving at different speeds as the player travels
+    animated sprites  the player's and the zombies' walk cycles, swapped by MovementAnimationSystem
+    five minutes      the run is a five-minute clock that ends in a win or a loss
+
 Engine and scenes
 -----------------
 ECSEngine<Components...> is both the engine and the EngineView the systems talk to. It owns the
@@ -231,10 +240,14 @@ Weapons and HUD
 ---------------
 Kills are the progression currency. A WeaponLadder (engine/WeaponUpgrade.h) maps a kill count to a gun:
 
-    0+    Pellet gun       1 round
-    15+   Repeater         2-round burst, slight spread
-    30+   Machine pistol   3 rounds, wide spread, faster
-    45+   Assault rifle    2 rounds, tight spread, fastest and hardest-hitting (lands as the quota opens)
+    0+    Pellet gun       1 round, damage 4 to the boss
+    20+   Repeater         2-round burst, slight spread, damage 6
+    40+   Machine pistol   3 rounds, wide spread, faster, damage 5
+    60+   Assault rifle    2 rounds, tight spread, fastest and hardest-hitting, damage 12
+
+The exit opens at 45 kills, below the 60 the rifle needs: forty-five gets you to the boss fight, but a
+player who keeps killing to sixty walks in with the rifle. The boss has 800 health, so the starting
+pellet gun is a long, tense fight and the earned rifle cuts it down in a few seconds.
 
 Firing fans the burst's rounds around the aim angle by the gun's spread. The HUD never prints a gun
 name: the kill bar carries a tick at each upgrade threshold, the next rung drawn bright and passed
@@ -355,24 +368,29 @@ Ahmed Sajid
 
 Project 3
 Ahmed Sajid
-  - The scene refactor: Scene.h, the scene stack and the MakeScene/AddScene/PopScene API, and the
-    systems taking (engine, scene) instead of the engine alone.
+  - The engine-side scene system: Scene.h, the scene stack and the MakeScene/AddScene/PopScene API,
+    and every system taking (engine, scene) instead of the engine alone.
   - The atlas sprite manager, the ShaderManager, and the vertex-array sprite system with layers,
-    parallax and per-sprite shaders.
-  - Four-band parallax sky, the vertical parallax factor, the camera look-down and clamp, the resize /
-    view sync and the shared frame-rate cap.
-  - The weapon ladder and its HUD ticks and upgrade flash, the eight-way dash, the flags counter
-    placement, the respawn clear and grace window, and the flag-as-checkpoint.
+    parallax and per-sprite shaders. The four-band parallax sky and the camera follow, look-down and
+    resize / view sync.
+  - The weapon ladder and its HUD ticks, the eight-way dash, the respawn clear and grace window,
+    the flag-as-checkpoint, and the lives / score / progress HUD.
   - The A* pathfinding with jump edges and the fixed air speed, the spawner telegraph, the particle
-    system, the hit flash, the lives / score / progress HUD, and the nemesis profile and boss arena.
-  - The Linux parity fix: the Release-build map-parse (assert) bug and the same class of bug in the
-    registry's const operator[].
+    system, the hit flash, and the nemesis: the PlayerProfile that records how the level was played,
+    the boss brain (profile-driven attacks, predictive aim, dodge learning, enrage), the arena and
+    its HUD, and the gun-tier damage that carries from the level into the fight.
+  - The Linux parity fix (the Release-build map-parse assert bug), merging Ali's branch, and keeping
+    every system compiling on both platforms.
 
 Ali Kumail Qazilbash
-   - Core gameplay features: including shooting, enemy AI, and check points to save ones progress if they die
-   - Visual aspects for the core game: including sprites for the player, guns, and bullets. Alongside animations for zombies and the player.
-   - Royalty free voice lines for the character. Where the character spews various dialog depending on if they died, killed a zombie,
-   or collected a checkpoint.
+  - Core gameplay features: shooting and the click-to-fire gun, the enemy AI that walks toward the
+    player and stops at ledges, and the checkpoints that save progress when the player dies.
+  - Visual assets for the core game: sprites for the player, the guns and the bullets, plus the
+    zombie and player movement animations.
+  - Royalty-free voice lines for the character, played on death, on a kill, and on a checkpoint, with
+    the SoundSystem and SoundManager that queue and play them, and the body-hit and gun sounds.
+  - The spawner placement range and the projectile-hit crash fix on his branch, folded into the
+    gameplay line through the merge.
 
 Note: the following websites were involved in accumulating fair-use assets for the game including sprites and dialogue:
 - https://elevenlabs.io/
@@ -384,16 +402,18 @@ Note: the following websites were involved in accumulating fair-use assets for t
 Use of AI
 ---------
 - DeepSeek 4.1 Flash was used as an automated review runner, run locally for static analysis over the
-  engine and the game code, and for a final pass to clean up any uneven or missing documentation. It was
-  used for code review, documentation and cleanup only.
-- Example: the review caught that the land sound was played inside the per-tile collision loop, so a
-  player standing across two floor tiles played it twice. Fix was to play it once per mover, after every
-  tile has been resolved.
-  Prompt: "review this project for bugs and issues, keeping in mind it has only been built on Windows so
-  far, and list each finding with evidence and a proposed fix"
-- Example: the review caught that a star that bounced out past the map edges was never removed, so the
-  entity list and the star-vs-star pass grew for the whole session. Fix was to remove a star once it is
-  more than one screen from the camera.
-- Reflection: The model was helpful at spotting wrong assumptions and edge cases just by reading the
-  code, especially ones we had not caught in testing. It was also convenient for the final documentation
-  pass. We still needed to check the findings ourselves and understand the resulting implementation.
+  engine and the game code, and for a final pass to clean up any uneven or missing documentation. It
+  was used for code review, documentation and cleanup only; no gameplay design or feature code was
+  handed to it to write.
+- Example: the review caught the Linux draw bug (the map parser reading its numeric fields inside an
+  assert, which vanishes in a Release build so every map rect came back 0x0 and nothing drew).
+  Prompt: "review this project for bugs and issues, keeping in mind it has only been built on Windows
+  so far, and list each finding with evidence and a proposed fix" - useful: it found a bug we could
+  not reproduce on Windows, and named the fix in one line.
+- Example: the review caught that entity creation during the input walk could invalidate the vector
+  iterator the walk was holding ("vector iterators incompatible" only when the append reallocated).
+  Prompt: "review the input and collision systems for bugs and list each finding with a proposed
+  fix" - useful: it explained a crash that only showed up at random, and the fix was a small reorder.
+- Reflection: the model was helpful at spotting wrong assumptions and edge cases just by reading the
+  code, especially ones we had not caught in testing. We still had to check every finding ourselves
+  and understand the fix before keeping it.
